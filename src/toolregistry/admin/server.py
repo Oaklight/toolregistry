@@ -270,12 +270,22 @@ class AdminServer:
             explicit = {name for entry in allowed_hosts if (name := _host_name(entry))}
             self._allowed_hosts = tuple(sorted(explicit))
 
-        # Set up authentication
+        # Set up authentication -- a wildcard bind is reachable from the
+        # network and must not serve unauthenticated; treat it like
+        # ``remote=True``.  Fixes #487.
+        _wildcard = (_host_name(self._host) or "") in _WILDCARD_BIND_HOSTS
         if auth_token is not None:
             self._auth: TokenAuth | None = TokenAuth(auth_token)
-        elif remote:
-            # Auto-generate token for remote access
+        elif remote or _wildcard:
+            # Auto-generate token for remote / wildcard access
             self._auth = TokenAuth()
+            if _wildcard and not remote:
+                logger.warning(
+                    "Admin panel bound to %r without an explicit token; "
+                    "a token was auto-generated (use remote=True or pass "
+                    "auth_token explicitly).",
+                    self._host,
+                )
         else:
             self._auth = None
 
