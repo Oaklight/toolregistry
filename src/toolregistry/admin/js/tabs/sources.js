@@ -71,12 +71,50 @@ function updateSourceFilterOptions({ sources, declarations }) {
     }
 }
 
+// A declaration records the names it produced when it was applied.  An MCP
+// source can connect after that pass, so its tools reach the registry while
+// the recorded list stays empty.  Fill the gap from the live tool listing,
+// matching namespace and the redacted source detail.
+function reconcileDeclarations(records, tools) {
+    if (!tools.length) return records;
+    return records.map((record) => {
+        const namespace = record.namespace || '';
+        const detail = record.detail || '';
+        let matched = tools.filter((tool) =>
+            (tool.namespace || '') === namespace && (tool.source_detail || '') === detail);
+        if (matched.length === 0 && (record.names || []).length === 0) {
+            // Older registry payloads omit source_detail; only fall back when
+            // this declaration is the sole one for the namespace.
+            const siblings = records.filter((r) => (r.namespace || '') === namespace);
+            if (siblings.length === 1) {
+                matched = tools.filter((tool) => (tool.namespace || '') === namespace);
+            }
+        }
+        const names = new Set(record.names || []);
+        const added = matched.filter((tool) => !names.has(tool.name));
+        if (added.length === 0) return record;
+        added.forEach((tool) => names.add(tool.name));
+        const counts = record.tool_count || {};
+        const enabled = (counts.enabled || 0)
+            + added.filter((tool) => tool.enabled).length;
+        return {
+            ...record,
+            names: [...names].sort(),
+            tool_count: { enabled, total: names.size },
+        };
+    });
+}
+
 async function refreshSources() {
     try {
-        const data = await api.getSources();
+        const [data, toolsData] = await Promise.all([
+            api.getSources(),
+            api.getTools().catch(() => ({ tools: [] })),
+        ]);
         _sourcesCache = {
             sources: data.sources || [],
-            declarations: data.source_status || [],
+            declarations: reconcileDeclarations(
+                data.source_status || [], toolsData.tools || []),
             configWritable: data.config_writable,
         };
         updateSourceFilterOptions(_sourcesCache);
