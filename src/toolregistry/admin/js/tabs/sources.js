@@ -25,7 +25,7 @@ function clearSourceFocus() {
 async function refreshSources() {
     try {
         const data = await api.getSources();
-        renderSources(data.sources || []);
+        renderSources(data.sources || [], data.source_status || [], data.config_writable);
     } catch (e) {
         document.getElementById('sources-body').innerHTML =
             `<div class="empty-state"><div class="text-error">${escapeHtml(e.message)}</div></div>`;
@@ -35,7 +35,7 @@ async function refreshSources() {
     if (typeof updateStdioHint === 'function') updateStdioHint();
 }
 
-function renderSources(sources) {
+function renderSources(sources, runtimeSources = [], configWritable) {
     const body = document.getElementById('sources-body');
 
     if (sources.length === 0) {
@@ -95,7 +95,46 @@ function renderSources(sources) {
                         onclick="openRegisterFromSource(this)">${t('source.registerMore')}</button>
             </div>
         </div>`;
-    }).join(''));
+    }).join('') + renderRuntimeSources(runtimeSources, configWritable));
+}
+
+// Runtime declarations the server owns (gateway/source manager).  The
+// aggregated cards above describe the tools that exist now; this list shows
+// what the server will apply on the next start and whether a failed source
+// needs attention.
+function renderRuntimeSources(records, configWritable) {
+    if (!records || records.length === 0) return '';
+    const persist = configWritable === false
+        ? `<div class="source-focus" style="margin-bottom:10px;">${t('source.persistOff')}</div>`
+        : (configWritable ? `<div class="source-focus" style="margin-bottom:10px;">${t('source.persistOn')}</div>` : '');
+    const rows = records.map((record) => {
+        const status = record.status || '';
+        const cls = status === 'applied' ? 'badge-allow' : (status === 'failed' ? 'badge-deny' : 'badge-neutral');
+        const label = status === 'applied' ? t('source.statusApplied')
+            : status === 'failed' ? t('source.statusFailed')
+            : status === 'excluded' ? t('source.statusExcluded') : status;
+        const counts = record.tool_count || {};
+        return `
+        <div class="source-card">
+            <div class="source-card-header">
+                ${renderSourceBadge(record.kind || record.type || 'native')}
+                <span class="ns-link">${escapeHtml(record.id || '')}</span>
+                <span class="badge ${cls}">${escapeHtml(label)}</span>
+                <span class="text-muted" style="margin-left:auto;font-size:var(--text-small);">
+                    ${record.namespace ? escapeHtml(record.namespace) : ''}
+                    ${counts.total !== undefined ? t('source.toolsEnabled', { enabled: counts.enabled || 0, total: counts.total }) : ''}
+                </span>
+            </div>
+            ${record.detail ? `<div class="source-detail">${escapeHtml(record.detail)}</div>` : ''}
+            ${record.last_error ? `<div class="source-detail text-error">${t('source.lastError')}: ${escapeHtml(record.last_error)}</div>` : ''}
+        </div>`;
+    }).join('');
+    return `
+    <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border);">
+        <h3 class="card-title" style="font-size:var(--text-body);margin-bottom:4px;">${t('source.runtime')}</h3>
+        <p class="text-muted" style="font-size:var(--text-small);margin-bottom:10px;">${t('source.runtimeHint')}</p>
+        ${persist}${rows}
+    </div>`;
 }
 
 async function toggleSource(el, ns) {
