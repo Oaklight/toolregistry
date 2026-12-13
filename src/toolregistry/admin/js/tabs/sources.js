@@ -123,15 +123,16 @@ function renderDeclarations(body, records, configWritable) {
         <div class="source-card">
             <div class="source-card-header">
                 ${renderSourceBadge(kind)}
-                <span class="ns-link" title="${escapeHtml(record.id || '')}">${escapeHtml(record.id || '')}</span>
+                ${namespace
+                    ? `<button type="button" class="ns-link source-title" onclick="gotoTools({ source: '${escapeJsAttr(kind)}', namespace: '${escapeJsAttr(namespace)}' })" title="${t('ns.showTools')}">${escapeHtml(namespace)}</button>`
+                    : `<span class="source-title">${t('source.noNamespace')}</span>`}
                 <span class="badge ${status.cls}">${escapeHtml(status.label)}</span>
                 <span class="text-muted" style="margin-left:auto;font-size:var(--text-small);">
-                    ${namespace ? `<button type="button" class="ns-link" onclick="gotoTools({ source: '${escapeJsAttr(kind)}', namespace: '${escapeJsAttr(namespace)}' })" title="${t('ns.showTools')}">${escapeHtml(namespace)}</button>` : ''}
                     ${counts.total !== undefined ? t('source.toolsEnabled', { enabled: counts.enabled || 0, total: counts.total }) : ''}
                 </span>
                 ${toggle}
             </div>
-            ${record.detail ? `<div class="source-detail">${escapeHtml(record.detail)}</div>` : ''}
+            ${record.detail ? `<div class="source-detail">${escapeHtml(record.detail)}<span class="source-id" title="${t('source.declarationId')}" data-i18n-title="source.declarationId">${escapeHtml(record.id || '')}</span></div>` : ''}
             ${record.last_error ? `<div class="source-detail text-error">${t('source.lastError')}: ${escapeHtml(record.last_error)}</div>` : ''}
             ${toolChips ? `<div class="source-tools-list">${toolChips}</div>` : ''}
             <div class="source-card-actions">

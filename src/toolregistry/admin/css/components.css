@@ -2317,3 +2317,14 @@ body[data-auth="login"] .auth-screen {
     font-size: var(--text-micro); cursor: pointer;
 }
 #signOut:hover { color: var(--error); background: var(--error-light); }
+
+/* A source card is titled by its namespace; the declaration id is metadata. */
+.source-title { font-family: var(--font-ident); font-weight: 600; }
+.source-id {
+    margin-left: 8px;
+    font-family: var(--font-ident);
+    font-size: var(--text-micro);
+    color: var(--text-secondary);
+    opacity: .7;
+    user-select: none;
+}
