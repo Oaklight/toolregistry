@@ -1589,8 +1589,37 @@ button.stat-card:focus-visible {
 }
 
 .meta-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-size: var(--text-micro);
     color: var(--text-secondary);
+}
+
+.meta-label[title] {
+    cursor: help;
+}
+
+.meta-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-secondary);
+    opacity: .8;
+}
+
+.meta-icon svg {
+    width: 12px;
+    height: 12px;
+}
+
+.detail-section-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.detail-section-title[title] {
+    cursor: help;
 }
 
 .meta-value {

@@ -392,10 +392,26 @@ async function confirmRegisterSelection() {
 // arguments must not put them in the hint either.
 function sourcePrefill(kind, detail, namespace) {
     const stdio = kind === 'mcp' && detail.startsWith('stdio:');
+    // A python declaration exposes ``module`` and optionally ``object``.
+    // The status detail is the class path when one exists, else the module
+    // path, so split on the last dot only when the tail looks like a class.
+    let module = '';
+    let object = '';
+    if (kind === 'python' && detail) {
+        const cut = detail.lastIndexOf('.');
+        if (cut > 0 && /^[A-Z]/.test(detail.slice(cut + 1))) {
+            module = detail.slice(0, cut);
+            object = detail.slice(cut + 1);
+        } else {
+            module = detail;
+        }
+    }
     return {
         namespace: namespace === 'default' ? '' : namespace,
         url: kind === 'mcp' && /^https?:\/\//i.test(detail) ? detail : '',
         specUrl: kind === 'openapi' ? detail : '',
+        module,
+        object,
         command: '',
         stdioProgram: stdio
             ? (detail.slice('stdio:'.length).trim().split(/\s+/)[0] || '')
@@ -409,9 +425,12 @@ function sourcePrefill(kind, detail, namespace) {
 // pre-fill what the registry already knows about it.  The card passes its data
 // through dataset attributes, so nothing needs quoting into an inline handler.
 function openRegisterFromSource(button) {
-    const kind = REGISTER_KINDS.includes(button.dataset.kind)
-        ? button.dataset.kind
-        : 'openapi';
+    // Declarations call a built-in python source ``python`` while the registry
+    // status view calls it ``native``; the form only knows ``python``.
+    const rawKind = button.dataset.kind || '';
+    const kind = rawKind === 'native'
+        ? 'python'
+        : (REGISTER_KINDS.includes(rawKind) ? rawKind : 'openapi');
     _registerKind = kind;
     _registerPreview = null;
     openAddSource();
@@ -426,6 +445,8 @@ function openRegisterFromSource(button) {
     set('rf-namespace', prefill.namespace);
     set('rf-url', prefill.url);
     set('rf-spec-url', prefill.specUrl);
+    set('rf-module', prefill.module);
+    set('rf-object', prefill.object);
 
     const hint = document.getElementById('rf-stdio-prefill-hint');
     if (hint) {

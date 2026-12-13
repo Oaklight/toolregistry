@@ -58,6 +58,47 @@ function renderSourceBadge(source) {
     return `<span class="${cls}">${escapeHtml(source)}</span>`;
 }
 
+// Icons for the tool detail fields.  Each entry is the inner markup of a
+// 24x24 stroked SVG; the helper adds the wrapper so every icon matches.
+const DETAIL_ICONS = {
+    tag: '<path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1"/>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+    plug: '<path d="M12 22v-5"/><path d="M9 7V2"/><path d="M15 7V2"/><path d="M6 13V8h12v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4z"/>',
+    power: '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    shieldCheck: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    ban: '<circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>',
+    info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
+    text: '<line x1="17" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="17" y1="18" x2="3" y2="18"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+    zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+    brain: '<path d="M9.5 2A2.5 2.5 0 0 0 7 4.5v.55A3 3 0 0 0 5 8a3 3 0 0 0 .5 1.7A3 3 0 0 0 5 15a3 3 0 0 0 2 2.83v.67A2.5 2.5 0 0 0 9.5 21H12V2z"/><path d="M14.5 2A2.5 2.5 0 0 1 17 4.5v.55A3 3 0 0 1 19 8a3 3 0 0 1-.5 1.7A3 3 0 0 1 19 15a3 3 0 0 1-2 2.83v.67A2.5 2.5 0 0 1 14.5 21H12V2z"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+    hourglass: '<path d="M6 2h12"/><path d="M6 22h12"/><path d="M6 2c0 5 6 6 6 10s-6 5-6 10"/><path d="M18 2c0 5-6 6-6 10s6 5 6 10"/>',
+    search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1"/>',
+    sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+};
+
+function detailIcon(name) {
+    return `<span class="meta-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${DETAIL_ICONS[name] || DETAIL_ICONS.info}</svg></span>`;
+}
+
+// A label with an icon and a hover explanation.  The title is set twice:
+// once in the current language, and once as a data-i18n-title key so a
+// language switch updates it with the rest of the panel.
+function metaLabel(textKey, hintKey, icon) {
+    return `<span class="meta-label" title="${escapeHtml(t(hintKey))}" data-i18n-title="${hintKey}">${detailIcon(icon)}${t(textKey)}</span>`;
+}
+
+function detailSectionTitle(textKey, hintKey, icon) {
+    return `<div class="detail-section-title" title="${escapeHtml(t(hintKey))}" data-i18n-title="${hintKey}">${detailIcon(icon)}${t(textKey)}</div>`;
+}
+
+
 function renderTagBadges(tags, systemOnly) {
     if (!tags || tags.length === 0) return '';
     let filtered = tags;
@@ -158,7 +199,7 @@ function renderTools(tools, filtersActive = false) {
         <tr class="ns-row" onclick="toggleNsGroup('${nsId}')">
             <td><span class="ns-chevron">${SVG_CHEVRON}</span></td>
             <td>
-                <button type="button" class="ns-link" onclick="event.stopPropagation(); toggleNsGroup('${nsId}')" title="${t('ns.toggleGroup')}">${escapeHtml(ns)}</button>
+                <button type="button" class="ns-link" onclick="event.stopPropagation(); gotoSources({ namespace: '${escapeJsAttr(ns)}' })" title="${t('ns.viewSource')}">${escapeHtml(ns)}</button>
                 ${nsSourceBadge ? `<button type="button" class="source-badge-link" onclick="event.stopPropagation(); focusSources('${escapeJsAttr(nsSources[0])}')" title="${t('source.showInPanel')}">${escapeHtml(nsSources[0])}</button>` : ''}
                 <span class="text-muted" style="margin-left: 8px; font-size: var(--text-small);">${children.length > 1 ? t('misc.toolCountPlural', {count: children.length}) : t('misc.toolCount', {count: children.length})}</span>
             </td>
@@ -431,6 +472,7 @@ async function enableNamespace(ns) {
         }
         refreshTools();
         refreshStats();
+        if (typeof refreshSources === 'function') refreshSources();
     } catch (e) {
         showToast(e.message, 'error');
         refreshTools();
@@ -446,6 +488,7 @@ async function disableNamespace(ns, reason) {
         );
         refreshTools();
         refreshStats();
+        if (typeof refreshSources === 'function') refreshSources();
     } catch (e) {
         showToast(e.message, 'error');
         refreshTools();
@@ -594,49 +637,49 @@ async function showToolDetailModal(toolName) {
 
         // Basic info
         html += `<div class="detail-section">
-            <div class="detail-section-title">${t('detail.basicInfo')}</div>
+            ${detailSectionTitle('detail.basicInfo', 'detail.basicInfoHint', 'info')}
             <div class="metadata-grid">
-                <div class="meta-item"><span class="meta-label">${t('detail.name')}</span><span class="meta-value">${escapeHtml(tool.name)}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.namespace')}</span><span class="meta-value">${escapeHtml(tool.namespace || 'default')}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.methodName')}</span><span class="meta-value">${escapeHtml(tool.method_name || tool.name)}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.source')}</span><span class="meta-value">${renderSourceBadge(meta.source || 'native')}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.status')}</span><span class="meta-value">${tool.enabled ? `<span class="text-success">${t('stat.enabled')}</span>` : `<span class="text-error">${t('stat.disabled')}</span>`}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.permission')}</span><span class="meta-value">${permHtml}</span></div>
+                <div class="meta-item">${metaLabel('detail.name', 'detail.nameHint', 'tag')}<span class="meta-value">${escapeHtml(tool.name)}</span></div>
+                <div class="meta-item">${metaLabel('detail.namespace', 'detail.namespaceHint', 'layers')}<span class="meta-value">${escapeHtml(tool.namespace || 'default')}</span></div>
+                <div class="meta-item">${metaLabel('detail.methodName', 'detail.methodNameHint', 'code')}<span class="meta-value">${escapeHtml(tool.method_name || tool.name)}</span></div>
+                <div class="meta-item">${metaLabel('detail.source', 'detail.sourceHint', 'plug')}<span class="meta-value">${renderSourceBadge(meta.source || 'native')}</span></div>
+                <div class="meta-item">${metaLabel('detail.status', 'detail.statusHint', 'power')}<span class="meta-value">${tool.enabled ? `<span class="text-success">${t('stat.enabled')}</span>` : `<span class="text-error">${t('stat.disabled')}</span>`}</span></div>
+                <div class="meta-item">${metaLabel('detail.permission', 'detail.permissionHint', 'shield')}<span class="meta-value">${permHtml}</span></div>
             </div>
-            ${meta.source_detail ? `<div class="meta-item mt-2"><span class="meta-label">${t('detail.sourceDetail')}</span><span class="meta-value" style="word-break: break-all;">${escapeHtml(meta.source_detail)}</span></div>` : ''}
-            ${tool.reason ? `<div class="meta-item mt-2"><span class="meta-label">${t('detail.disableReason')}</span><span class="meta-value text-error">${escapeHtml(tool.reason)}</span></div>` : ''}
-            ${perm && perm.reason ? `<div class="meta-item mt-2"><span class="meta-label">${t('detail.permReason')}</span><span class="meta-value">${escapeHtml(perm.reason)}</span></div>` : ''}
-            <div class="mt-2"><span class="meta-label">${t('detail.description')}</span><p style="font-size: var(--text-body); margin-top: 4px;">${escapeHtml(tool.description || '')}</p></div>
+            ${meta.source_detail ? `<div class="meta-item mt-2">${metaLabel('detail.sourceDetail', 'detail.sourceDetailHint', 'link')}<span class="meta-value" style="word-break: break-all;">${escapeHtml(meta.source_detail)}</span></div>` : ''}
+            ${tool.reason ? `<div class="meta-item mt-2">${metaLabel('detail.disableReason', 'detail.disableReasonHint', 'ban')}<span class="meta-value text-error">${escapeHtml(tool.reason)}</span></div>` : ''}
+            ${perm && perm.reason ? `<div class="meta-item mt-2">${metaLabel('detail.permReason', 'detail.permReasonHint', 'info')}<span class="meta-value">${escapeHtml(perm.reason)}</span></div>` : ''}
+            <div class="mt-2">${metaLabel('detail.description', 'detail.descriptionHint', 'text')}<p style="font-size: var(--text-body); margin-top: 4px;">${escapeHtml(tool.description || '')}</p></div>
         </div>`;
 
         // Metadata
         html += `<div class="detail-section">
-            <div class="detail-section-title">${t('detail.metadata')}</div>
+            ${detailSectionTitle('detail.metadata', 'detail.metadataHint', 'sliders')}
             <div class="metadata-grid">
-                <div class="meta-item"><span class="meta-label">${t('detail.locality')}</span><span class="meta-value">${meta.locality || 'any'}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.async')}</span><span class="meta-value">${meta.is_async ? t('meta.yes') : t('meta.no')}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.concurrencySafe')}</span><span class="meta-value">${meta.is_concurrency_safe !== false ? t('meta.yes') : t('meta.no')}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.thinkAugment')}</span><span class="meta-value"><label class="meta-checkbox"><input type="checkbox" ${meta.think_augment ? 'checked' : ''} onchange="toggleToolMeta('${escapeJsAttr(tool.name)}', 'think_augment', this.checked)"></label></span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.timeout')}</span><span class="meta-value">${meta.timeout != null ? meta.timeout + 's' : 'None'}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.maxResultSize')}</span><span class="meta-value">${meta.max_result_size != null ? meta.max_result_size + ' chars' : 'None'}</span></div>
-                <div class="meta-item"><span class="meta-label">${t('detail.deferred')}</span><span class="meta-value"><label class="meta-checkbox"><input type="checkbox" ${meta.defer ? 'checked' : ''} onchange="toggleToolMeta('${escapeJsAttr(tool.name)}', 'defer', this.checked)"></label></span></div>
-                <div class="meta-item" style="grid-column:1/-1;"><span class="meta-label">${t('detail.searchHint')}</span><span class="meta-value" style="display:flex;gap:4px;align-items:center;margin-top:2px;">
+                <div class="meta-item">${metaLabel('detail.locality', 'detail.localityHint', 'globe')}<span class="meta-value">${meta.locality || 'any'}</span></div>
+                <div class="meta-item">${metaLabel('detail.async', 'detail.asyncHint', 'zap')}<span class="meta-value">${meta.is_async ? t('meta.yes') : t('meta.no')}</span></div>
+                <div class="meta-item">${metaLabel('detail.concurrencySafe', 'detail.concurrencySafeHint', 'shieldCheck')}<span class="meta-value">${meta.is_concurrency_safe !== false ? t('meta.yes') : t('meta.no')}</span></div>
+                <div class="meta-item">${metaLabel('detail.thinkAugment', 'detail.thinkAugmentHint', 'brain')}<span class="meta-value"><label class="meta-checkbox"><input type="checkbox" ${meta.think_augment ? 'checked' : ''} onchange="toggleToolMeta('${escapeJsAttr(tool.name)}', 'think_augment', this.checked)"></label></span></div>
+                <div class="meta-item">${metaLabel('detail.timeout', 'detail.timeoutHint', 'clock')}<span class="meta-value">${meta.timeout != null ? meta.timeout + 's' : 'None'}</span></div>
+                <div class="meta-item">${metaLabel('detail.maxResultSize', 'detail.maxResultSizeHint', 'maximize')}<span class="meta-value">${meta.max_result_size != null ? meta.max_result_size + ' chars' : 'None'}</span></div>
+                <div class="meta-item">${metaLabel('detail.deferred', 'detail.deferredHint', 'hourglass')}<span class="meta-value"><label class="meta-checkbox"><input type="checkbox" ${meta.defer ? 'checked' : ''} onchange="toggleToolMeta('${escapeJsAttr(tool.name)}', 'defer', this.checked)"></label></span></div>
+                <div class="meta-item" style="grid-column:1/-1;">${metaLabel('detail.searchHint', 'detail.searchHintHint', 'search')}<span class="meta-value" style="display:flex;gap:4px;align-items:center;margin-top:2px;">
                     <input type="text" id="sh-modal-${escapeHtml(tool.name)}" value="${escapeHtml(meta.search_hint || '')}" placeholder="${t('detail.searchHintPlaceholder')}"
                         style="flex:1;padding:3px 7px;font-size:var(--text-small);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-secondary);color:var(--text-primary);"
                         onkeydown="if(event.key==='Enter')saveSearchHint('${escapeJsAttr(tool.name)}',this,false)">
                     <button class="btn btn-secondary btn-sm" onclick="saveSearchHint('${escapeJsAttr(tool.name)}',document.getElementById('sh-modal-${escapeJsAttr(tool.name)}'),false)">${t('btn.apply')}</button>
                 </span></div>
             </div>
-            ${systemTags.length > 0 ? `<div class="mt-2"><span class="meta-label">${t('detail.tags')}</span><div style="margin-top: 4px;">${renderTagBadges(systemTags)}</div></div>` : ''}
-            ${customTags.length > 0 ? `<div class="mt-2"><span class="meta-label">${t('detail.customTags')}</span><div style="margin-top: 4px;">${renderTagBadges(customTags)}</div></div>` : ''}
-            ${meta.extra && Object.keys(meta.extra).length > 0 ? `<div class="mt-2"><span class="meta-label">${t('detail.extra')}</span><pre style="margin-top: 4px; background: var(--bg-primary); padding: 8px; border-radius: var(--radius-sm); font-size: var(--text-small);">${escapeHtml(JSON.stringify(meta.extra, null, 2))}</pre></div>` : ''}
+            ${systemTags.length > 0 ? `<div class="mt-2">${metaLabel('detail.tags', 'detail.tagsHint', 'tag')}<div style="margin-top: 4px;">${renderTagBadges(systemTags)}</div></div>` : ''}
+            ${customTags.length > 0 ? `<div class="mt-2">${metaLabel('detail.customTags', 'detail.customTagsHint', 'tag')}<div style="margin-top: 4px;">${renderTagBadges(customTags)}</div></div>` : ''}
+            ${meta.extra && Object.keys(meta.extra).length > 0 ? `<div class="mt-2">${metaLabel('detail.extra', 'detail.extraHint', 'braces')}<pre style="margin-top: 4px; background: var(--bg-primary); padding: 8px; border-radius: var(--radius-sm); font-size: var(--text-small);">${escapeHtml(JSON.stringify(meta.extra, null, 2))}</pre></div>` : ''}
         </div>`;
 
         // Schema (collapsible)
         html += `<div class="detail-section">
             <div class="schema-toggle" onclick="this.classList.toggle('expanded'); this.nextElementSibling.classList.toggle('visible');">
                 <span class="expand-icon">${SVG_CHEVRON}</span>
-                <span class="detail-section-title" style="margin-bottom: 0;">${t('detail.schema')}</span>
+                <span class="detail-section-title" style="margin-bottom: 0;" title="${escapeHtml(t('detail.schemaHint'))}" data-i18n-title="detail.schemaHint">${detailIcon('code')}${t('detail.schema')}</span>
             </div>
             <div class="schema-content">
                 <pre style="background: var(--bg-sunken); color: var(--text-primary); border: 1px solid var(--border); padding: 12px; border-radius: var(--radius-sm); font-size: var(--text-small); overflow-x: auto; white-space: pre-wrap; font-family: var(--font-mono);">${escapeHtml(JSON.stringify(tool.schema, null, 2))}</pre>
