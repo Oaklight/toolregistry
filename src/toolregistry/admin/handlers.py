@@ -16,6 +16,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, cast
 
 from .._vendor.httpserver import HTTPException, Request, Response
+from ..api_keys import KeyStore, mask_value, validate_key_name
 from ..utils import ToolResultJSONEncoder
 
 from .auth import (
@@ -2046,6 +2047,136 @@ def _activate_skill(request: Request, name: str) -> Response:
     )
 
 
+
+# ============== API Keys ==============
+
+
+def _required_env_index(registry: "ToolRegistry") -> dict[str, list[str]]:
+    """Map required environment names to the tools that declare them.
+
+    A Hub tool advertises its needs on ``_required_envs``; the panel lists
+    those names so an operator can fill them without reading source.  A tool
+    that cannot be inspected is skipped rather than failing the page.
+
+    Args:
+        registry: The registry whose tools are scanned.
+
+    Returns:
+        ``{env_name: [tool_name, ...]}`` sorted by name.
+    """
+    index: dict[str, list[str]] = {}
+    for tool_name in registry.list_tools(include_disabled=True):
+        tool = registry.get_tool(tool_name)
+        callable_ = getattr(tool, "callable", None)
+        instance = getattr(callable_, "__self__", None)
+        if instance is None:
+            # A class tool is wrapped: the bound instance sits on the
+            # wrapper's ``fn``.
+            instance = getattr(getattr(callable_, "fn", None), "__self__", None)
+        names = getattr(instance, "_required_envs", None)
+        if not names:
+            continue
+        for name in names:
+            index.setdefault(str(name), []).append(tool_name)
+    return dict(sorted(index.items()))
+
+
+def _key_entries(app: "AdminApp") -> list[dict[str, Any]]:
+    """Build the masked view of every relevant API key."""
+    store: KeyStore | None = app.key_store
+    stored = store.load() if store is not None else {}
+    required = _required_env_index(app.registry)
+    names = sorted(set(stored) | set(required) | {
+        name for name in os.environ if name in stored or name in required
+    })
+    entries: list[dict[str, Any]] = []
+    for name in names:
+        env_value = os.environ.get(name)
+        stored_value = stored.get(name)
+        value = env_value if env_value else (stored_value or "")
+        if stored_value is not None and env_value == stored_value:
+            # The panel injected this value itself; it is a stored key.
+            source = "store"
+        elif env_value:
+            source = "environment"
+        elif stored_value:
+            source = "store"
+        else:
+            source = ""
+        entries.append(
+            {
+                "name": name,
+                "masked": mask_value(value),
+                "configured": bool(value),
+                "source": source,
+                "stored": stored_value is not None,
+                "required_by": required.get(name, []),
+            }
+        )
+    return entries
+
+
+def _get_keys(request: Request) -> Response:
+    """List API keys with masked values."""
+    app = _app(request)
+    return _json_response(
+        {
+            "keys": _key_entries(app),
+            "store_path": str(app.key_store.path) if app.key_store else None,
+            "writable": app.key_store is not None,
+        }
+    )
+
+
+def _set_key(request: Request, name: str) -> Response:
+    """Create or replace one API key."""
+    app = _app(request)
+    store = app.key_store
+    if store is None:
+        return _error_response(501, "Not Implemented", "API key store is disabled")
+    name = urllib.parse.unquote(name)
+    try:
+        validate_key_name(name)
+    except ValueError as exc:
+        return _error_response(400, "Bad Request", str(exc))
+    if not request.body:
+        return _error_response(400, "Bad Request", "Request body is required")
+    try:
+        data = request.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        return _error_response(400, "Bad Request", f"Invalid JSON: {exc}")
+    value = data.get("value") if isinstance(data, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        return _error_response(400, "Bad Request", "value must be a non-empty string")
+    try:
+        store.set(name, value)
+    except ValueError as exc:
+        return _error_response(400, "Bad Request", str(exc))
+    # Make the value effective for this process without a restart.
+    os.environ[name] = value.strip()
+    entry = next((k for k in _key_entries(app) if k["name"] == name), None)
+    return _json_response({"success": True, "key": entry})
+
+
+def _delete_key(request: Request, name: str) -> Response:
+    """Remove one API key from the store."""
+    app = _app(request)
+    store = app.key_store
+    if store is None:
+        return _error_response(501, "Not Implemented", "API key store is disabled")
+    name = urllib.parse.unquote(name)
+    try:
+        removed = store.delete(name)
+    except ValueError as exc:
+        return _error_response(400, "Bad Request", str(exc))
+    if not removed:
+        return _error_response(404, "Not Found", f"Key not stored: {name}")
+    # A value this panel injected stops applying; an operator-provided
+    # environment value is left alone.
+    os.environ.pop(name, None)
+    return _json_response({"success": True, "name": name})
+
+
 def setup_routes(app: "AdminApp") -> None:
     """Register all middleware and routes on the app.
 
@@ -2091,6 +2222,9 @@ def setup_routes(app: "AdminApp") -> None:
     app.post("/api/namespaces/<path:name>/disable")(_disable_namespace)
     app.patch("/api/namespaces/<path:name>/metadata")(_update_namespace_metadata)
     app.get("/api/sources")(_get_sources)
+    app.get("/api/keys")(_get_keys)
+    app.put("/api/keys/<path:name>")(_set_key)
+    app.delete("/api/keys/<path:name>")(_delete_key)
     app.get("/api/skills")(_get_skills)
     app.post("/api/skills/<path:name>/activate")(_activate_skill)
     app.get("/api/skills/<path:name>/resources/<path:resource>")(_get_skill_resource)

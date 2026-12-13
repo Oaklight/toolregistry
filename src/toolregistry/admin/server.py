@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .._vendor.httpserver import App
+from ..api_keys import KeyStore
 from .auth import (
     AuthFailureLimiter,
     SessionCookie,
@@ -146,6 +147,8 @@ class AdminApp(App):
     #: Reverse proxies whose ``X-Forwarded-For`` header the auth throttle
     #: trusts.  Empty keeps the peer address as the throttle key.
     trusted_proxies: tuple[IPNetwork, ...] = ()
+    #: File-backed API keys managed from the panel.
+    key_store: KeyStore | None = None
 
 
 class AdminServer:
@@ -192,6 +195,7 @@ class AdminServer:
         extensions: Iterable["AdminExtension"] | None = None,
         source_hook: "SourcePersistenceHook | None" = None,
         trusted_proxies: Sequence[str] = (),
+        key_store: str | Path | KeyStore | None = None,
     ) -> None:
         """Initialize admin server.
 
@@ -238,6 +242,12 @@ class AdminServer:
                 exposes its records in ``GET /api/sources``; without one the
                 response shapes are unchanged and nothing is persisted.  See
                 :class:`~toolregistry.admin.source_hook.SourcePersistenceHook`.
+            key_store: File-backed API key store.  Defaults to the user's
+                ``api-keys.json`` (``TOOLREGISTRY_KEYS_FILE`` overrides the
+                location).  Keys are applied to the process environment at
+                start unless the variable is already set, and the panel's
+                API Keys tab reads and writes this file.  Pass ``KeyStore``
+                explicitly to share one file between processes.
             trusted_proxies: Addresses or CIDR ranges of reverse proxies
                 whose ``X-Forwarded-For`` header is trusted for the
                 authentication throttle key.  The header is walked right to
@@ -262,6 +272,10 @@ class AdminServer:
         self._extensions = tuple(extensions) if extensions is not None else ()
         self._source_hook = source_hook
         self._trusted_proxies = parse_trusted_proxies(trusted_proxies)
+        if isinstance(key_store, KeyStore):
+            self._key_store = key_store
+        else:
+            self._key_store = KeyStore(key_store)
         # By default a loopback-bound panel answers only to loopback names;
         # a wildcard bind has no predictable name and relies on token auth.
         if allowed_hosts is None:
@@ -373,6 +387,10 @@ class AdminServer:
         self._app.secure_cookies = self._ssl_context is not None
         self._app.source_hook = self._source_hook
         self._app.trusted_proxies = self._trusted_proxies
+        self._app.key_store = self._key_store
+        # Stored keys are applied once, before requests arrive.  A value the
+        # process already carries (a container env file, CI secret) wins.
+        self._key_store.apply_to_environ()
 
         # Validate extensions and register their routes before the listener
         # starts: a contract violation must fail start(), not a request.

@@ -31,6 +31,7 @@ class AdminMixin:
         extensions: Iterable[AdminExtension] | None = None,
         source_hook: SourcePersistenceHook | None = None,
         trusted_proxies: Sequence[str] = (),
+        key_store: str | None = None,
     ) -> AdminInfo:
         """Enable the admin panel.
 
@@ -62,6 +63,9 @@ class AdminMixin:
                 exposes its records in ``GET /api/sources``.  Defaults to
                 none: nothing is persisted and the response shapes are
                 unchanged.
+            key_store: Path to the file-backed API key store managed by the
+                panel.  Defaults to ``$TOOLREGISTRY_KEYS_FILE`` or the user's
+                ``toolregistry/api-keys.json``.
             trusted_proxies: Addresses or CIDR ranges of reverse proxies
                 whose ``X-Forwarded-For`` header is trusted for the
                 authentication throttle key.  Empty keeps the peer
@@ -101,6 +105,7 @@ class AdminMixin:
             extensions=extensions,
             source_hook=source_hook,
             trusted_proxies=trusted_proxies,
+            key_store=key_store,
         )
         return self._admin_server.start()
 

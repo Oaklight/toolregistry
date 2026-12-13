@@ -27,6 +27,8 @@ function switchTab(tabName) {
         refreshSources();
     } else if (tabName === 'skills') {
         refreshSkills();
+    } else if (tabName === 'keys') {
+        refreshKeys();
     } else if (tabName === 'permissions') {
         refreshPermissions();
     } else if (tabName === 'settings') {

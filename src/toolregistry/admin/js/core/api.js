@@ -186,6 +186,21 @@ class AdminAPI {
         return this.request('/api/permissions');
     }
 
+    async getKeys() {
+        return this.request('/api/keys');
+    }
+
+    async setKey(name, value) {
+        return this.request('/api/keys/' + encodeURIComponent(name), {
+            method: 'PUT',
+            body: JSON.stringify({ value }),
+        });
+    }
+
+    async deleteKey(name) {
+        return this.request('/api/keys/' + encodeURIComponent(name), { method: 'DELETE' });
+    }
+
     async getSources() {
         return this.request('/api/sources');
     }

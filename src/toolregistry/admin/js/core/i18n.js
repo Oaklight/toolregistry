@@ -227,6 +227,17 @@ const I18N = {
     'confirm.nameSepChange':'Rename namespaced tools from "{from}" to "{to}"?',
     'confirm.nameSepWarn':'Existing tool names change immediately. Calls that still use the old names will fail, and log entries keep their old names.',
     'tab.skills':'Skills',
+    'tab.keys':'API Keys',
+    'keys.title':'API Keys', 'keys.desc':'Keys set here are stored in the shared key file and applied to the tool processes. Values are never shown again.',
+    'keys.name':'Name', 'keys.value':'Value', 'keys.source':'Source', 'keys.usedBy':'Used by',
+    'keys.sourceEnv':'Environment', 'keys.sourceStore':'Key store', 'keys.sourceUnset':'Not set',
+    'keys.namePlaceholder':'BRAVE_API_KEY', 'keys.valuePlaceholder':'Value',
+    'keys.save':'Save', 'keys.replace':'Replace', 'keys.delete':'Delete',
+    'keys.saved':'Key {name} saved', 'keys.deleted':'Key {name} deleted',
+    'keys.required':'Enter a name and a value', 'keys.enterValue':'New value for {name}',
+    'keys.confirmDelete':'Delete key {name}? Tools that need it will be disabled.',
+    'keys.empty':'No API keys', 'keys.emptyHint':'Keys required by the registered tools appear here.',
+
     'skills.title':'Agent Skills',
     'skills.desc':'Skills discovered from the standard roots and explicit registrations.',
     'skills.count':'{count} skill(s)',
@@ -472,6 +483,17 @@ const I18N = {
     'confirm.nameSepChange':'\u5c06\u6240\u6709\u547d\u540d\u7a7a\u95f4\u5de5\u5177\u7684\u540d\u79f0\u5206\u9694\u7b26\u4ece "{from}" \u6539\u4e3a "{to}"\uff1f',
     'confirm.nameSepWarn':'\u73b0\u6709\u5de5\u5177\u540d\u4f1a\u7acb\u5373\u6539\u53d8\uff1b\u4ecd\u4f7f\u7528\u65e7\u540d\u79f0\u7684\u8c03\u7528\u5c06\u5931\u8d25\uff0c\u65e5\u5fd7\u4fdd\u7559\u65e7\u540d\u79f0\u3002',
     'tab.skills':'\u6280\u80fd',
+    'tab.keys':'API \u5bc6\u94a5',
+    'keys.title':'API \u5bc6\u94a5', 'keys.desc':'\u5728\u6b64\u8bbe\u7f6e\u7684\u5bc6\u94a5\u4fdd\u5b58\u5728\u5171\u4eab\u5bc6\u94a5\u6587\u4ef6\u4e2d\uff0c\u5e76\u5e94\u7528\u5230\u5de5\u5177\u8fdb\u7a0b\u3002\u5bc6\u94a5\u503c\u4e0d\u4f1a\u518d\u6b21\u663e\u793a\u3002',
+    'keys.name':'\u540d\u79f0', 'keys.value':'\u503c', 'keys.source':'\u6765\u6e90', 'keys.usedBy':'\u4f7f\u7528\u5de5\u5177',
+    'keys.sourceEnv':'\u73af\u5883\u53d8\u91cf', 'keys.sourceStore':'\u5bc6\u94a5\u5e93', 'keys.sourceUnset':'\u672a\u8bbe\u7f6e',
+    'keys.namePlaceholder':'BRAVE_API_KEY', 'keys.valuePlaceholder':'\u5bc6\u94a5\u503c',
+    'keys.save':'\u4fdd\u5b58', 'keys.replace':'\u66f4\u6362', 'keys.delete':'\u5220\u9664',
+    'keys.saved':'\u5bc6\u94a5 {name} \u5df2\u4fdd\u5b58', 'keys.deleted':'\u5bc6\u94a5 {name} \u5df2\u5220\u9664',
+    'keys.required':'\u8bf7\u8f93\u5165\u540d\u79f0\u548c\u503c', 'keys.enterValue':'{name} \u7684\u65b0\u503c',
+    'keys.confirmDelete':'\u5220\u9664\u5bc6\u94a5 {name}\uff1f\u4f9d\u8d56\u5b83\u7684\u5de5\u5177\u5c06\u88ab\u7981\u7528\u3002',
+    'keys.empty':'\u6682\u65e0 API \u5bc6\u94a5', 'keys.emptyHint':'\u5df2\u6ce8\u518c\u5de5\u5177\u6240\u9700\u7684\u5bc6\u94a5\u4f1a\u663e\u793a\u5728\u6b64\u3002',
+
     'skills.title':'Agent \u6280\u80fd',
     'skills.desc':'\u4ece\u6807\u51c6\u76ee\u5f55\u548c\u663e\u5f0f\u6ce8\u518c\u4e2d\u53d1\u73b0\u7684 Agent Skills\u3002',
     'skills.count':'{count} \u4e2a\u6280\u80fd',
@@ -557,6 +579,7 @@ function applyI18n(root = document) {
     if (activeTab === 'tools') { refreshTools(); refreshStats(); }
     else if (activeTab === 'sources') { refreshSources(); }
     else if (activeTab === 'skills') { refreshSkills(); }
+    else if (activeTab === 'keys') { refreshKeys(); }
     else if (activeTab === 'logs') { refreshLogs(); refreshLogStats(); }
     else if (activeTab === 'permissions') { refreshPermissions(); }
     else if (activeTab === 'schema') { switchSchemaSubTab(_activeSchemaSubTab); }

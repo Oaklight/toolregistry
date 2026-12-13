@@ -2317,3 +2317,13 @@ body[data-auth="login"] .auth-screen {
     font-size: var(--text-micro); cursor: pointer;
 }
 #signOut:hover { color: var(--error); background: var(--error-light); }
+
+/* ============== API keys ============== */
+.keys-form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.keys-form .input { flex: 1 1 220px; }
+.keys-table { table-layout: fixed; }
+.keys-table th:nth-child(1), .keys-table td:nth-child(1) { width: 26%; }
+.keys-table th:nth-child(2), .keys-table td:nth-child(2) { width: 18%; }
+.keys-table th:nth-child(3), .keys-table td:nth-child(3) { width: 14%; }
+.keys-actions { text-align: right; white-space: nowrap; }
+.keys-actions .btn + .btn { margin-left: 6px; }
