@@ -217,6 +217,7 @@
                         <option value="openapi" data-i18n="filter.sourceOpenapi">OpenAPI</option>
                         <option value="langchain" data-i18n="filter.sourceLangchain">LangChain</option>
                     </select>
+                    <button class="btn btn-secondary btn-sm" type="button" onclick="clearToolFilters()" data-i18n="btn.resetFilters">Reset</button>
                 </div>
                 <div id="deferred-warning" class="notice" style="display: none;"></div>
                 <div class="table-container">
@@ -263,8 +264,38 @@
                 <button class="btn btn-secondary btn-sm" onclick="refreshSources()" data-i18n="btn.refresh">Refresh</button>
             </div>
         </div>
-        <div class="card-body" id="sources-body">
-            <div class="loading"><div class="spinner"></div><span data-i18n="misc.loading">Loading...</span></div>
+        <div class="card-body no-padding">
+            <div class="search-bar" style="padding: 16px 16px 0;">
+                <div class="search-input">
+                    <span class="search-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+                    </span>
+                    <input type="text" class="input" id="source-search" placeholder="Search sources..." data-i18n-placeholder="label.searchSources" oninput="filterSources()">
+                </div>
+                <select class="input select" id="source-namespace-filter" onchange="filterSources()">
+                    <option value="" data-i18n="filter.allNamespaces">All Namespaces</option>
+                </select>
+                <select class="input select" id="source-kind-filter" onchange="filterSources()">
+                    <option value="" data-i18n="filter.allKinds">All Kinds</option>
+                    <option value="native" data-i18n="filter.sourceNative">Native</option>
+                    <option value="mcp" data-i18n="filter.sourceMcp">MCP</option>
+                    <option value="openapi" data-i18n="filter.sourceOpenapi">OpenAPI</option>
+                    <option value="langchain" data-i18n="filter.sourceLangchain">LangChain</option>
+                </select>
+                <select class="input select" id="source-status-filter" onchange="filterSources()">
+                    <option value="" data-i18n="filter.allStatus">All Status</option>
+                    <option value="applied" data-i18n="source.statusApplied">Applied</option>
+                    <option value="excluded" data-i18n="source.statusExcluded">Excluded</option>
+                    <option value="failed" data-i18n="source.statusFailed">Failed</option>
+                </select>
+                <button class="btn btn-secondary btn-sm" type="button" onclick="clearSourceFilters()" data-i18n="btn.resetFilters">Reset</button>
+            </div>
+            <div id="sources-body" style="padding: 16px;">
+                <div class="loading"><div class="spinner"></div><span data-i18n="misc.loading">Loading...</span></div>
+            </div>
         </div>
     </div>
     </div>

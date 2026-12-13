@@ -1,31 +1,86 @@
 // ============== Sources ==============
-// The panel can be opened focused on one source type, which is how the Tools
-// and Namespaces panels link here; the filter is cleared from the banner.
-let _sourceFocus = null;
+// Filters act on the last response, so changing one does not re-fetch the
+// list.  `gotoSources` is how the Tools panel opens this tab on the row that
+// was clicked.
+let _sourcesCache = { sources: [], declarations: [], configWritable: null };
+
+function sourceFilterValue(id) {
+    const el = document.getElementById(id);
+    return el ? el.value : '';
+}
+
+function sourceFilters() {
+    return {
+        search: (sourceFilterValue('source-search') || '').trim().toLowerCase(),
+        namespace: sourceFilterValue('source-namespace-filter'),
+        kind: sourceFilterValue('source-kind-filter'),
+        status: sourceFilterValue('source-status-filter'),
+    };
+}
+
+function hasSourceFilters(filters) {
+    return Boolean(filters.search || filters.namespace || filters.kind || filters.status);
+}
+
+function filterSources() {
+    renderSources(_sourcesCache.sources, _sourcesCache.declarations, _sourcesCache.configWritable);
+}
+
+function clearSourceFilters() {
+    ['source-search', 'source-namespace-filter', 'source-kind-filter', 'source-status-filter']
+        .forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+    filterSources();
+}
+
+function gotoSources(filters = {}) {
+    // switchTab refreshes in the background; filter now so a cached list
+    // already shows the requested row, then again when the refresh lands.
+    switchTab('sources');
+    setFilterValue('source-namespace-filter', filters.namespace, true);
+    setFilterValue('source-kind-filter', filters.kind, true);
+    setFilterValue('source-status-filter', filters.status, true);
+    const search = document.getElementById('source-search');
+    if (search) search.value = filters.search || '';
+    filterSources();
+}
 
 function focusSources(type) {
-    _sourceFocus = type || null;
-    switchTab('sources');
-    refreshSources();
+    gotoSources({ kind: type || '' });
 }
 
-function showToolsFromSourceButton(button) {
-    const namespace = button.dataset.namespace || '';
-    gotoTools({
-        source: button.dataset.source || '',
-        namespace: namespace === 'default' ? '' : namespace,
+function updateSourceFilterOptions({ sources, declarations }) {
+    const namespaces = new Set();
+    declarations.forEach((record) => namespaces.add(record.namespace || 'default'));
+    sources.forEach((src) => namespaces.add(src.namespace || 'default'));
+
+    const select = document.getElementById('source-namespace-filter');
+    if (!select) return;
+    const current = select.value;
+    const sorted = [...namespaces].sort((a, b) => {
+        if (a === 'default') return -1;
+        if (b === 'default') return 1;
+        return a.localeCompare(b);
     });
-}
-
-function clearSourceFocus() {
-    _sourceFocus = null;
-    refreshSources();
+    select.innerHTML = `<option value="">${t('filter.allNamespaces')}</option>` +
+        sorted.map((ns) => `<option value="${escapeHtml(ns)}">${escapeHtml(ns)}</option>`).join('');
+    if ([...select.options].some((option) => option.value === current)) {
+        select.value = current;
+    }
 }
 
 async function refreshSources() {
     try {
         const data = await api.getSources();
-        renderSources(data.sources || [], data.source_status || [], data.config_writable);
+        _sourcesCache = {
+            sources: data.sources || [],
+            declarations: data.source_status || [],
+            configWritable: data.config_writable,
+        };
+        updateSourceFilterOptions(_sourcesCache);
+        filterSources();
     } catch (e) {
         document.getElementById('sources-body').innerHTML =
             `<div class="empty-state"><div class="text-error">${escapeHtml(e.message)}</div></div>`;
@@ -35,31 +90,22 @@ async function refreshSources() {
     if (typeof updateStdioHint === 'function') updateStdioHint();
 }
 
-function renderSources(sources, runtimeSources = [], configWritable) {
+function renderSources(sources, declarations = [], configWritable) {
     const body = document.getElementById('sources-body');
-    const hasRuntime = Array.isArray(runtimeSources) && runtimeSources.length > 0;
 
     // A server that owns a source manager is the authority: the page shows
     // its declarations (config plane).  Aggregated cards are the fallback for
     // a bare registry that has no declarations to show.
-    if (hasRuntime) {
-        renderDeclarations(body, runtimeSources, configWritable);
+    if (Array.isArray(declarations) && declarations.length > 0) {
+        renderDeclarations(body, declarations, configWritable);
         return;
     }
     renderAggregated(body, sources);
 }
 
-function focusBanner(count) {
-    if (!_sourceFocus) return '';
-    return `<div class="source-focus">
-               <span>${t('source.focused', { type: _sourceFocus })}</span>
-               <button class="btn btn-secondary btn-sm" onclick="clearSourceFocus()">${t('source.clearFocus')}</button>
-           </div>`;
-}
-
 // The registry calls a built-in source ``native``; the declaration says
 // ``python``.  One vocabulary at the boundary keeps the badge, the Tools
-// filter and the focus banner in agreement.
+// filter and the Sources filter in agreement.
 function displayKind(record) {
     const kind = record.kind || record.type || 'native';
     return kind === 'python' ? 'native' : kind;
@@ -73,21 +119,48 @@ function declarationStatus(record) {
     return { cls: 'badge-neutral', label: status || '—' };
 }
 
+function sourceSearchText(parts) {
+    return parts.filter(Boolean).join(' ').toLowerCase();
+}
+
+function matchesSourceFilters(record, filters) {
+    if (filters.namespace && (record.namespace || 'default') !== filters.namespace) return false;
+    if (filters.kind && record.kind !== filters.kind) return false;
+    if (filters.status && record.status !== filters.status) return false;
+    if (filters.search && !record.searchText.includes(filters.search)) return false;
+    return true;
+}
+
+function sourcesEmptyHtml(filters) {
+    const filtered = hasSourceFilters(filters);
+    return `<div class="empty-state">
+        <div class="empty-state-icon">${filtered ? t('source.noneMatch') : t('empty.sources')}</div>
+        <div class="empty-state-text">${filtered ? t('source.noneMatchHint') : t('empty.sourcesHint')}</div>
+        ${filtered ? `<button class="btn btn-secondary btn-sm" style="margin-top:12px;" onclick="clearSourceFilters()">${t('btn.clearFilters')}</button>` : ''}
+    </div>`;
+}
+
 function renderDeclarations(body, records, configWritable) {
-    const visible = _sourceFocus
-        ? records.filter((record) => displayKind(record) === _sourceFocus)
-        : records;
+    const filters = sourceFilters();
+    const visible = records.filter((record) => matchesSourceFilters({
+        namespace: record.namespace || 'default',
+        kind: displayKind(record),
+        status: record.status || '',
+        searchText: sourceSearchText([
+            record.namespace || 'default',
+            record.id,
+            record.detail,
+            displayKind(record),
+            ...(record.names || []),
+        ]),
+    }, filters));
 
     const persist = configWritable === false
         ? `<div class="source-focus" style="margin-bottom:12px;">${t('source.persistOff')}</div>`
         : (configWritable ? `<div class="source-focus" style="margin-bottom:12px;">${t('source.persistOn')}</div>` : '');
 
     if (visible.length === 0) {
-        body.innerHTML = focusBanner() + `
-            <div class="empty-state">
-                <div class="empty-state-icon">${t('empty.sources')}</div>
-                <div class="empty-state-text">${t('source.noneFocused')}</div>
-            </div>`;
+        body.innerHTML = persist + sourcesEmptyHtml(filters);
         return;
     }
 
@@ -139,36 +212,46 @@ function renderDeclarations(body, records, configWritable) {
                 ${showTools}
                 <button class="btn btn-secondary btn-sm"
                         data-kind="${escapeHtml(kind)}"
+                        data-detail="${escapeHtml(record.detail || '')}"
                         data-namespace="${escapeHtml(namespace)}"
                         onclick="openRegisterFromSource(this)">${t('source.registerMore')}</button>
             </div>
         </div>`;
     }).join('');
 
-    body.innerHTML = focusBanner() + persist + rows;
+    body.innerHTML = persist + rows;
 }
 
 function renderAggregated(body, sources) {
+    const filters = sourceFilters();
     if (sources.length === 0) {
-        body.innerHTML = `
-            <div class="empty-state">
-                <div class="empty-state-icon">${t('empty.sources')}</div>
-                <div class="empty-state-text">${t('empty.sourcesHint')}</div>
-            </div>`;
+        body.innerHTML = sourcesEmptyHtml(filters);
         return;
     }
 
-    const visible = _sourceFocus ? sources.filter(src => src.type === _sourceFocus) : sources;
-    const banner = _sourceFocus
-        ? `<div class="source-focus">
-               <span>${t('source.focused', { type: _sourceFocus })}</span>
-               <button class="btn btn-secondary btn-sm" onclick="clearSourceFocus()">${t('source.clearFocus')}</button>
-           </div>`
-        : '';
+    const visible = sources.filter((src) => {
+        const enabled = (src.enabled_count || 0) > 0;
+        return matchesSourceFilters({
+            namespace: src.namespace || 'default',
+            kind: src.type,
+            // The aggregated view has no declared status; "applied" means
+            // the namespace still has tools switched on.
+            status: enabled ? 'applied' : 'excluded',
+            searchText: sourceSearchText([
+                src.namespace || 'default',
+                src.type,
+                src.detail,
+                ...(src.tools || []),
+            ]),
+        }, filters);
+    });
 
-    body.innerHTML = banner + (visible.length === 0
-        ? `<div class="empty-state"><div class="empty-state-text">${t('source.noneFocused')}</div></div>`
-        : visible.map(src => {
+    if (visible.length === 0) {
+        body.innerHTML = sourcesEmptyHtml(filters);
+        return;
+    }
+
+    body.innerHTML = visible.map(src => {
         const toolChips = src.tools.map(tn => {
             let short = tn;
             if (src.namespace && src.namespace !== 'default') {
@@ -204,7 +287,15 @@ function renderAggregated(body, sources) {
                         onclick="openRegisterFromSource(this)">${t('source.registerMore')}</button>
             </div>
         </div>`;
-    }).join(''));
+    }).join('');
+}
+
+function showToolsFromSourceButton(button) {
+    const namespace = button.dataset.namespace || '';
+    gotoTools({
+        source: button.dataset.source || '',
+        namespace: namespace === 'default' ? '' : namespace,
+    });
 }
 
 async function toggleSource(el, ns) {
