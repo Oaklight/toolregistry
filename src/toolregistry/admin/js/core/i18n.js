@@ -22,7 +22,7 @@ const I18N = {
     'filter.allNamespaces':'All Namespaces', 'filter.allStatus':'All Status',
     'filter.allTags':'All Tags', 'filter.allLocality':'All Locality', 'filter.allSources':'All Sources',
     'filter.enabled':'Enabled', 'filter.disabled':'Disabled',
-    'filter.local':'Local', 'filter.remote':'Remote', 'filter.any':'Any',
+    'filter.local':'Local', 'filter.remote':'Remote', 'filter.any':'Any', 'filter.sourceNative':'Native', 'filter.sourceMcp':'MCP', 'filter.sourceOpenapi':'OpenAPI', 'filter.sourceLangchain':'LangChain', 'modal.title':'Modal',
     'label.searchTools':'Search tools...', 'label.filterByTool':'Filter by tool...',
     'label.reasonOptional':'Reason (optional)', 'label.enterReason':'Enter reason for disabling...',
     'toast.toolEnabled':'Tool "{name}" enabled', 'toast.toolDisabled':'Tool "{name}" disabled',
@@ -268,7 +268,7 @@ const I18N = {
     'filter.allNamespaces':'\u5168\u90e8\u547d\u540d\u7a7a\u95f4', 'filter.allStatus':'\u5168\u90e8\u72b6\u6001',
     'filter.allTags':'\u5168\u90e8\u6807\u7b7e', 'filter.allLocality':'\u5168\u90e8\u4f4d\u7f6e', 'filter.allSources':'\u5168\u90e8\u6765\u6e90',
     'filter.enabled':'\u5df2\u542f\u7528', 'filter.disabled':'\u5df2\u7981\u7528',
-    'filter.local':'\u672c\u5730', 'filter.remote':'\u8fdc\u7a0b', 'filter.any':'\u4efb\u610f',
+    'filter.local':'\u672c\u5730', 'filter.remote':'\u8fdc\u7a0b', 'filter.any':'\u4efb\u610f', 'filter.sourceNative':'\u672c\u5730', 'filter.sourceMcp':'MCP', 'filter.sourceOpenapi':'OpenAPI', 'filter.sourceLangchain':'LangChain', 'modal.title':'\u5f39\u7a97',
     'label.searchTools':'\u641c\u7d22\u5de5\u5177...', 'label.filterByTool':'\u6309\u5de5\u5177\u7b5b\u9009...',
     'label.reasonOptional':'\u539f\u56e0\uff08\u53ef\u9009\uff09', 'label.enterReason':'\u8f93\u5165\u7981\u7528\u539f\u56e0...',
     'toast.toolEnabled':'\u5de5\u5177 "{name}" \u5df2\u542f\u7528', 'toast.toolDisabled':'\u5de5\u5177 "{name}" \u5df2\u7981\u7528',
@@ -499,7 +499,8 @@ let currentLang = localStorage.getItem('toolregistry-lang') || 'en';
 // The sign-in view renders a toggle while there are two and a menu once there
 // are more (see auth.js: _renderLangPref).
 const LANGS = Object.keys(I18N);
-const LANG_LABELS = { en: 'EN', zh: '\u4e2d\u6587' };
+const LANG_LABELS = { en: 'EN', zh: '\u4e2d' };
+const LANG_LABELS_SHORT = { en: 'EN', zh: '\u4e2d' };
 if (!LANGS.includes(currentLang)) currentLang = 'en';
 
 function t(key, params) {
@@ -513,13 +514,17 @@ function t(key, params) {
 function setLang(lang) {
     currentLang = lang;
     localStorage.setItem('toolregistry-lang', lang);
-    document.getElementById('langSwitcher').value = lang;
+    const lt = document.getElementById('langToggle');
+    if (lt) lt.textContent = LANG_LABELS_SHORT[lang] || LANG_LABELS[lang] || lang.toUpperCase();
+    const ls = document.getElementById('langSwitcher');
+    if (ls) ls.value = lang;
     applyI18n();
     // Extension titles come from each manifest, not the shared map above.
     if (typeof AdminExtensions !== 'undefined') AdminExtensions.applyLanguage();
     // The sign-in view may be up and carries its own language control; it
     // is loaded later than this file, so it may not exist yet.
     if (typeof syncAuthPrefs === 'function') syncAuthPrefs();
+    document.dispatchEvent(new CustomEvent('toolregistry:lang', { detail: { lang } }));
 }
 
 // Translate the data-i18n attributes under *root*.  A scoped call only
