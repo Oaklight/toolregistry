@@ -1591,7 +1591,7 @@ button.stat-card:focus-visible {
 .meta-label {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     font-size: var(--text-micro);
     color: var(--text-secondary);
 }
@@ -1600,20 +1600,31 @@ button.stat-card:focus-visible {
     cursor: help;
 }
 
-.meta-icon {
+/* Detail fields use their own inline icon: the tool-row .meta-icon is a
+   bordered pill, and reusing it put a box around every field glyph. */
+.detail-field-icon {
     display: inline-flex;
     align-items: center;
     color: var(--text-secondary);
     opacity: .8;
 }
 
-.meta-icon svg {
+.detail-field-icon svg {
+    display: block;
     width: 12px;
     height: 12px;
 }
 
+/* Values line up with the label text, not with the icon gutter. */
+.detail-section .meta-label + .meta-value,
+.detail-section .meta-label + p,
+.detail-section .meta-label + div,
+.detail-section .meta-label + pre {
+    padding-left: 18px;
+}
+
 .detail-section-title {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
 }
