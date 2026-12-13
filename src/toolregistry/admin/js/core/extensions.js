@@ -253,7 +253,8 @@ const AdminExtensions = (() => {
 
     // A language switch rewrites the console labels; extension titles are not
     // in the shared I18N map, so they are relabelled here from the manifest.
-    function applyLanguage() {
+    // Extensions that export onLanguageChange(lang) get an explicit callback in addition to the window event.
+        function applyLanguage() {
         Array.from(document.querySelectorAll('.console-item[data-ext-name]'))
             .forEach((button) => {
                 const entry = mounted.get(button.dataset.extName);

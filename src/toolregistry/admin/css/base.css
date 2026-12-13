@@ -23,9 +23,9 @@
     --radius-lg: 12px;
     --transition: all 0.2s ease;
     --header-height: 56px;
-    --console-width: 232px;
-    --console-width-collapsed: 64px;
+    --console-width: 200px;
     --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --font-sans-cjk: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
     /* Tool and namespace names are identifiers, not prose. */
     --font-ident: var(--font-mono);
@@ -38,6 +38,12 @@
     --text-body: 0.875rem;
     --text-small: 0.75rem;
     --text-micro: 0.6875rem;
+    /* Bilingual rhythm: zh glyphs are denser and need more leading, less tracking. */
+    --leading-body: 1.6;
+    --leading-tight: 1.35;
+    --leading-display: 1.2;
+    --tracking-heading: -0.01em;
+    --tracking-micro: 0.06em;
     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.04);
     --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.06);
     --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.08);
@@ -229,7 +235,7 @@ body {
     font-size: var(--text-body);
     background: var(--bg-primary);
     color: var(--text-primary);
-    line-height: 1.6;
+    line-height: var(--leading-body);
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -255,4 +261,26 @@ code {
 :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+}
+
+/* ---------- Bilingual typography ---------- */
+html:lang(zh) {
+    font-family: var(--font-sans-cjk);
+    /* CJK glyphs need tighter tracking and slightly taller leading. */
+    --tracking-heading: 0;
+    --tracking-micro: 0.04em;
+    --leading-body: 1.75;
+    --leading-tight: 1.5;
+}
+/* Headings and micro labels read tracking from tokens so zh tightens automatically. */
+html:lang(zh) .auth-title,
+html:lang(zh) .card-title,
+html:lang(zh) .stat-value,
+html:lang(zh) .section-header h2 {
+    letter-spacing: var(--tracking-heading);
+    font-weight: 600;
+}
+/* Prevent EN long labels wrapping where zh is short; keep badges single-line. */
+.badge, .console-label, .source-detail, .console-count {
+    overflow-wrap: anywhere;
 }
