@@ -37,7 +37,117 @@ async function refreshSources() {
 
 function renderSources(sources, runtimeSources = [], configWritable) {
     const body = document.getElementById('sources-body');
+    const hasRuntime = Array.isArray(runtimeSources) && runtimeSources.length > 0;
 
+    // A server that owns a source manager is the authority: the page shows
+    // its declarations (config plane).  Aggregated cards are the fallback for
+    // a bare registry that has no declarations to show.
+    if (hasRuntime) {
+        renderDeclarations(body, runtimeSources, configWritable);
+        return;
+    }
+    renderAggregated(body, sources);
+}
+
+function focusBanner(count) {
+    if (!_sourceFocus) return '';
+    return `<div class="source-focus">
+               <span>${t('source.focused', { type: _sourceFocus })}</span>
+               <button class="btn btn-secondary btn-sm" onclick="clearSourceFocus()">${t('source.clearFocus')}</button>
+           </div>`;
+}
+
+// The registry calls a built-in source ``native``; the declaration says
+// ``python``.  One vocabulary at the boundary keeps the badge, the Tools
+// filter and the focus banner in agreement.
+function displayKind(record) {
+    const kind = record.kind || record.type || 'native';
+    return kind === 'python' ? 'native' : kind;
+}
+
+function declarationStatus(record) {
+    const status = record.status || '';
+    if (status === 'applied') return { cls: 'badge-allow', label: t('source.statusApplied') };
+    if (status === 'failed') return { cls: 'badge-deny', label: t('source.statusFailed') };
+    if (status === 'excluded') return { cls: 'badge-neutral', label: t('source.statusExcluded') };
+    return { cls: 'badge-neutral', label: status || '—' };
+}
+
+function renderDeclarations(body, records, configWritable) {
+    const visible = _sourceFocus
+        ? records.filter((record) => displayKind(record) === _sourceFocus)
+        : records;
+
+    const persist = configWritable === false
+        ? `<div class="source-focus" style="margin-bottom:12px;">${t('source.persistOff')}</div>`
+        : (configWritable ? `<div class="source-focus" style="margin-bottom:12px;">${t('source.persistOn')}</div>` : '');
+
+    if (visible.length === 0) {
+        body.innerHTML = focusBanner() + `
+            <div class="empty-state">
+                <div class="empty-state-icon">${t('empty.sources')}</div>
+                <div class="empty-state-text">${t('source.noneFocused')}</div>
+            </div>`;
+        return;
+    }
+
+    const rows = visible.map((record) => {
+        const status = declarationStatus(record);
+        const counts = record.tool_count || {};
+        const kind = displayKind(record);
+        const namespace = record.namespace || '';
+        const enabled = (counts.enabled || 0) > 0;
+        const toggle = namespace
+            ? `<label class="toggle-switch toggle-ns"
+                      title="${enabled ? t('ns.disable') : t('ns.enable')}"
+                      data-i18n-title="${enabled ? 'ns.disable' : 'ns.enable'}">
+                   <input type="checkbox" ${enabled ? 'checked' : ''}
+                          onchange="toggleSource(this, '${escapeJsAttr(namespace)}')">
+                   <span class="toggle-slider"></span>
+               </label>`
+            : '';
+        const showTools = namespace
+            ? `<button class="btn btn-secondary btn-sm"
+                       onclick="gotoTools({ source: '${escapeJsAttr(kind)}', namespace: '${escapeJsAttr(namespace)}' })">
+                   ${t('source.showTools', { count: counts.total || 0 })}
+               </button>`
+            : '';
+        const toolChips = (record.names || []).slice(0, 12).map((name) => {
+            const short = namespace && name.startsWith(namespace + '-')
+                ? name.slice(namespace.length + 1) : name;
+            return `<button type="button" class="source-tool-chip"
+                            title="${escapeHtml(name)}"
+                            onclick="showToolDetailModal('${escapeJsAttr(name)}')">${escapeHtml(short)}</button>`;
+        }).join('');
+        return `
+        <div class="source-card">
+            <div class="source-card-header">
+                ${renderSourceBadge(kind)}
+                <span class="ns-link" title="${escapeHtml(record.id || '')}">${escapeHtml(record.id || '')}</span>
+                <span class="badge ${status.cls}">${escapeHtml(status.label)}</span>
+                <span class="text-muted" style="margin-left:auto;font-size:var(--text-small);">
+                    ${namespace ? `<button type="button" class="ns-link" onclick="gotoTools({ source: '${escapeJsAttr(kind)}', namespace: '${escapeJsAttr(namespace)}' })" title="${t('ns.showTools')}">${escapeHtml(namespace)}</button>` : ''}
+                    ${counts.total !== undefined ? t('source.toolsEnabled', { enabled: counts.enabled || 0, total: counts.total }) : ''}
+                </span>
+                ${toggle}
+            </div>
+            ${record.detail ? `<div class="source-detail">${escapeHtml(record.detail)}</div>` : ''}
+            ${record.last_error ? `<div class="source-detail text-error">${t('source.lastError')}: ${escapeHtml(record.last_error)}</div>` : ''}
+            ${toolChips ? `<div class="source-tools-list">${toolChips}</div>` : ''}
+            <div class="source-card-actions">
+                ${showTools}
+                <button class="btn btn-secondary btn-sm"
+                        data-kind="${escapeHtml(kind)}"
+                        data-namespace="${escapeHtml(namespace)}"
+                        onclick="openRegisterFromSource(this)">${t('source.registerMore')}</button>
+            </div>
+        </div>`;
+    }).join('');
+
+    body.innerHTML = focusBanner() + persist + rows;
+}
+
+function renderAggregated(body, sources) {
     if (sources.length === 0) {
         body.innerHTML = `
             <div class="empty-state">
@@ -59,8 +169,6 @@ function renderSources(sources, runtimeSources = [], configWritable) {
         ? `<div class="empty-state"><div class="empty-state-text">${t('source.noneFocused')}</div></div>`
         : visible.map(src => {
         const toolChips = src.tools.map(tn => {
-            // Match the Tools tab: short names inside a namespace,
-            // full name in the tooltip.
             let short = tn;
             if (src.namespace && src.namespace !== 'default') {
                 for (const sep of ['-', '.']) {
@@ -95,46 +203,7 @@ function renderSources(sources, runtimeSources = [], configWritable) {
                         onclick="openRegisterFromSource(this)">${t('source.registerMore')}</button>
             </div>
         </div>`;
-    }).join('') + renderRuntimeSources(runtimeSources, configWritable));
-}
-
-// Runtime declarations the server owns (gateway/source manager).  The
-// aggregated cards above describe the tools that exist now; this list shows
-// what the server will apply on the next start and whether a failed source
-// needs attention.
-function renderRuntimeSources(records, configWritable) {
-    if (!records || records.length === 0) return '';
-    const persist = configWritable === false
-        ? `<div class="source-focus" style="margin-bottom:10px;">${t('source.persistOff')}</div>`
-        : (configWritable ? `<div class="source-focus" style="margin-bottom:10px;">${t('source.persistOn')}</div>` : '');
-    const rows = records.map((record) => {
-        const status = record.status || '';
-        const cls = status === 'applied' ? 'badge-allow' : (status === 'failed' ? 'badge-deny' : 'badge-neutral');
-        const label = status === 'applied' ? t('source.statusApplied')
-            : status === 'failed' ? t('source.statusFailed')
-            : status === 'excluded' ? t('source.statusExcluded') : status;
-        const counts = record.tool_count || {};
-        return `
-        <div class="source-card">
-            <div class="source-card-header">
-                ${renderSourceBadge(record.kind || record.type || 'native')}
-                <span class="ns-link">${escapeHtml(record.id || '')}</span>
-                <span class="badge ${cls}">${escapeHtml(label)}</span>
-                <span class="text-muted" style="margin-left:auto;font-size:var(--text-small);">
-                    ${record.namespace ? escapeHtml(record.namespace) : ''}
-                    ${counts.total !== undefined ? t('source.toolsEnabled', { enabled: counts.enabled || 0, total: counts.total }) : ''}
-                </span>
-            </div>
-            ${record.detail ? `<div class="source-detail">${escapeHtml(record.detail)}</div>` : ''}
-            ${record.last_error ? `<div class="source-detail text-error">${t('source.lastError')}: ${escapeHtml(record.last_error)}</div>` : ''}
-        </div>`;
-    }).join('');
-    return `
-    <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border);">
-        <h3 class="card-title" style="font-size:var(--text-body);margin-bottom:4px;">${t('source.runtime')}</h3>
-        <p class="text-muted" style="font-size:var(--text-small);margin-bottom:10px;">${t('source.runtimeHint')}</p>
-        ${persist}${rows}
-    </div>`;
+    }).join(''));
 }
 
 async function toggleSource(el, ns) {
