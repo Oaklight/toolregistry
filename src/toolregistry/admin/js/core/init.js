@@ -13,7 +13,7 @@ async function checkConnection() {
 
 document.addEventListener('DOMContentLoaded', async () => {
     initTheme();
-    document.getElementById('langSwitcher').value = currentLang;
+    { const el = document.getElementById('langToggle'); if (el) el.textContent = (typeof LANG_LABELS_SHORT !== 'undefined' ? LANG_LABELS_SHORT[currentLang] : currentLang === 'zh' ? '\u4e2d' : 'EN'); const sel = document.getElementById('langSwitcher'); if (sel) sel.value = currentLang; }
     applyI18n();
     // Nothing of the panel is rendered until the server accepts a
     // credential: ``authenticate`` either signs in or leaves the sign-in

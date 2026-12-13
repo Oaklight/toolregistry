@@ -79,6 +79,7 @@ function renderSources(sources) {
                 ${renderSourceBadge(src.type)}
                 <button type="button" class="ns-link" onclick="gotoTools({ namespace: '${escapeJsAttr(src.namespace)}' })" title="${t('ns.showTools')}">${escapeHtml(src.namespace)}</button>
                 <span class="text-muted" style="font-size: var(--text-small); margin-left: auto;">${src.enabled_count}/${src.tool_count} ${t('stat.enabled').toLowerCase()}</span>
+                <label class="toggle-switch toggle-ns" title="${src.enabled_count > 0 ? t('ns.disable') : t('ns.enable')}" data-i18n-title="${src.enabled_count > 0 ? 'ns.disable' : 'ns.enable'}"><input type="checkbox" ${src.enabled_count > 0 ? 'checked' : ''} onchange="toggleSource(this, '${escapeJsAttr(src.namespace)}')"><span class="toggle-slider"></span></label>
             </div>
             ${src.detail ? `<div class="source-detail">${escapeHtml(src.detail)}</div>` : ''}
             <div class="source-tools-list">${toolChips}</div>
@@ -95,4 +96,17 @@ function renderSources(sources) {
             </div>
         </div>`;
     }).join(''));
+}
+
+async function toggleSource(el, ns) {
+    try {
+        if (el.checked) await api.enableNamespace(ns);
+        else await api.disableNamespace(ns, '');
+        refreshSources();
+        if (typeof refreshTools === 'function') refreshTools();
+        if (typeof refreshStats === 'function') refreshStats();
+    } catch (e) {
+        el.checked = !el.checked;
+        if (typeof showToast === 'function') showToast(e.message, 'error');
+    }
 }

@@ -58,32 +58,7 @@ function syncThemeControls() {
     });
 }
 
-// ---------- Console rail ----------
-function consoleCollapsed() {
-    return document.getElementById('app')?.dataset.console === 'collapsed';
-}
-
-function setConsoleCollapsed(collapsed) {
-    const app = document.getElementById('app');
-    if (!app) return;
-    app.dataset.console = collapsed ? 'collapsed' : 'expanded';
-    try {
-        localStorage.setItem('toolregistry-console', collapsed ? 'collapsed' : 'expanded');
-    } catch (e) {}
-    const toggle = document.querySelector('.console-toggle');
-    if (toggle) {
-        const label = t(collapsed ? 'btn.expand' : 'btn.collapse');
-        toggle.title = label;
-        toggle.setAttribute('aria-label', label);
-        const text = toggle.querySelector('.console-item-label');
-        if (text) text.textContent = label;
-    }
-}
-
-function toggleConsoleSize() {
-    setConsoleCollapsed(!consoleCollapsed());
-}
-
+// ---------- Console rail (drawer on narrow viewports) ----------
 // Drawer behaviour for narrow viewports; on desktop this is inert because
 // the CSS only binds .console-open below the 900px breakpoint.
 function toggleConsole(force) {
@@ -96,15 +71,5 @@ function toggleConsole(force) {
 }
 
 function initTheme() {
-    const app = document.getElementById('app');
-    if (app) {
-        let stored = null;
-        try {
-            stored = localStorage.getItem('toolregistry-console');
-        } catch (e) {}
-        const boot = document.documentElement.getAttribute('data-console-boot');
-        app.dataset.console = (stored || boot) === 'collapsed' ? 'collapsed' : 'expanded';
-        document.documentElement.removeAttribute('data-console-boot');
-    }
     syncThemeControls();
 }

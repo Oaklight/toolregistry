@@ -43,7 +43,7 @@
     font-size: var(--text-body);
     font-weight: 600;
     color: var(--text-primary);
-    letter-spacing: -0.01em;
+    letter-spacing: var(--tracking-heading);
 }
 
 .logo-icon {
@@ -94,7 +94,7 @@
 
 .btn-refresh {
     background: none;
-    border: 1px solid var(--border);
+    border: none;
     border-radius: var(--radius-sm);
     width: 32px;
     height: 32px;
@@ -109,8 +109,19 @@
 }
 
 .btn-refresh:hover {
-    border-color: var(--text-secondary);
+    background: var(--bg-hover);
     color: var(--text-primary);
+}
+
+#signOut:hover {
+    color: var(--error);
+    background: var(--error-light);
+}
+
+.lang-toggle {
+    font-size: var(--text-small);
+    font-weight: 600;
+    letter-spacing: 0.02em;
 }
 
 .btn-refresh svg {
@@ -159,7 +170,7 @@
 /* ============== Cards ============== */
 .card {
     background: var(--bg-secondary);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-md);
     box-shadow: var(--shadow-sm);
     border: 1px solid var(--border);
     overflow: hidden;
@@ -232,6 +243,7 @@
 
 .btn-primary {
     background: var(--accent);
+    font-weight: 600;
     /* Dark schemes use a light accent, where white text is unreadable; the
        scheme decides what sits on top of its own accent. */
     color: var(--on-accent);
@@ -248,7 +260,8 @@
 }
 
 .btn-secondary:hover:not(:disabled) {
-    background: var(--border);
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
 }
 
 .btn-success {
@@ -423,7 +436,7 @@ th {
     font-size: var(--text-micro);
     color: var(--text-secondary);
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: var(--tracking-micro);
 }
 
 tr:last-child td {
@@ -438,13 +451,18 @@ tr:hover td {
 }
 
 /* Tools table column widths */
-.tools-table .col-chevron { width: 36px; }
+.tools-table .col-chevron { width: 36px; text-align: center; }
 .tools-table .col-name { width: auto; }
 .tools-table .col-think { width: 64px; text-align: center; }
 .tools-table .col-defer { width: 64px; text-align: center; }
-.tools-table .col-permission { width: 80px; }
-.tools-table .col-enabled { width: 64px; text-align: center; }
-.tools-table .col-reason { width: 140px; max-width: 140px; }
+.tools-table .col-permission { width: 90px; text-align: center; }
+.tools-table .col-enabled { width: 72px; text-align: center; }
+.tools-table .col-reason { width: 160px; max-width: 160px; }
+.tools-table th.col-think, .tools-table th.col-defer, .tools-table th.col-permission, .tools-table th.col-enabled { text-align: center; }
+.tools-table td.col-think, .tools-table td.col-defer, .tools-table td.col-enabled, .tools-table td.col-permission { vertical-align: middle; text-align: center; }
+.tools-table td.col-think .meta-checkbox, .tools-table td.col-defer .meta-checkbox { justify-content: center; }
+.tools-table td.col-enabled .toggle-switch, .tools-table td.col-permission .badge, .tools-table td.col-permission .badge-allow, .tools-table td.col-permission .badge-deny { margin: 0 auto; }
+.col-reason-text { text-align: left; }
 
 .col-reason-text {
     font-size: var(--text-small);
@@ -735,8 +753,8 @@ button.stat-card:focus-visible {
     font-size: var(--text-display);
     font-weight: 700;
     color: var(--text-primary);
-    line-height: 1.2;
-    letter-spacing: -0.02em;
+    line-height: var(--leading-display);
+    letter-spacing: var(--tracking-heading);
 }
 
 .stat-label {
@@ -744,7 +762,7 @@ button.stat-card:focus-visible {
     color: var(--text-secondary);
     margin-top: 4px;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: var(--tracking-micro);
     font-weight: 500;
 }
 
@@ -771,7 +789,7 @@ button.stat-card:focus-visible {
 
 .modal {
     background: var(--bg-secondary);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
     border: 1px solid var(--border);
     width: 90%;
@@ -1046,7 +1064,7 @@ button.stat-card:focus-visible {
     width: var(--console-width);
     align-self: stretch;
     min-height: calc(100vh - var(--header-height));
-    padding: 14px 10px 24px;
+    padding: 14px 10px 8px;
     background: var(--console-bg);
     border-right: 1px solid var(--console-border);
     position: sticky;
@@ -1064,7 +1082,7 @@ button.stat-card:focus-visible {
     padding: 6px 10px 8px;
     font-size: var(--text-micro);
     font-weight: 600;
-    letter-spacing: 0.08em;
+    letter-spacing: var(--tracking-micro);
     text-transform: uppercase;
     color: var(--text-secondary);
     white-space: nowrap;
@@ -1151,12 +1169,6 @@ button.stat-card:focus-visible {
 }
 
 /* Collapsed rail: icons only, labels removed from the flow. */
-.app[data-console='collapsed'] .console {
-    flex-basis: var(--console-width-collapsed);
-    width: var(--console-width-collapsed);
-    padding-left: 8px;
-    padding-right: 8px;
-}
 
 .app[data-console='collapsed'] .console-item {
     justify-content: center;
@@ -1170,17 +1182,7 @@ button.stat-card:focus-visible {
     display: none;
 }
 
-.console-toggle {
-    margin-left: auto;
-}
 
-.console-toggle svg {
-    transition: transform 0.18s ease;
-}
-
-.app[data-console='collapsed'] .console-toggle svg {
-    transform: rotate(180deg);
-}
 
 /* Drawer controls are for narrow viewports only. */
 .console-burger,
@@ -1190,7 +1192,7 @@ button.stat-card:focus-visible {
 
 .console-spacer {
     flex: 1 1 auto;
-    min-height: 12px;
+    min-height: 4px;
 }
 
 /* The mode button shows the mode it switches to, so the icon is a promise
@@ -1273,10 +1275,7 @@ button.stat-card:focus-visible {
         display: flex;
     }
 
-    .console-toggle {
-        display: none;
-    }
-
+    
     .main {
         padding: 20px 16px 48px;
     }
@@ -1670,9 +1669,9 @@ button.stat-card:focus-visible {
 .header-select {
     height: 32px;
     padding: 0 8px;
-    border: 1px solid var(--border);
+    border: none;
     border-radius: var(--radius-sm);
-    background: var(--bg-secondary);
+    background: transparent;
     color: var(--text-primary);
     font-size: var(--text-small);
     font-family: inherit;
@@ -2292,3 +2291,29 @@ body[data-auth="login"] .auth-screen {
     border-radius: var(--radius-sm);
     cursor: pointer;
 }
+
+.console-foot {
+    margin-top: auto;
+    padding: 8px 2px;
+    border-top: 1px solid var(--console-border);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 2px;
+    align-items: center;
+    justify-items: center;
+}
+.console-foot-btn {
+    width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center;
+    background: none; border: none; border-radius: var(--radius-sm);
+    color: var(--console-item-fg); cursor: pointer;
+}
+.console-foot-btn:hover { background: var(--console-item-hover-bg); color: var(--console-item-active-fg); }
+.console-foot-btn svg { width: 15px; height: 15px; }
+.console-foot-select {
+    height: 28px; padding: 0 6px;
+    border: none; border-radius: var(--radius-sm);
+    background: transparent; color: var(--console-item-fg);
+    font-size: var(--text-micro); cursor: pointer;
+}
+#signOut:hover { color: var(--error); background: var(--error-light); }
