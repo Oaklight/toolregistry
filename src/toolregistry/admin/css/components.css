@@ -1756,6 +1756,14 @@ button.stat-card:focus-visible {
 .badge-source-mcp      { background: color-mix(in srgb, var(--tag-blue) var(--tag-tint), transparent);  color: var(--tag-blue); }
 .badge-source-openapi  { background: color-mix(in srgb, var(--tag-green) var(--tag-tint), transparent); color: var(--tag-green); }
 .badge-source-langchain { background: color-mix(in srgb, var(--tag-violet) var(--tag-tint), transparent); color: var(--tag-violet); }
+.source-badge-button {
+    border: 0;
+    cursor: pointer;
+    font-family: inherit;
+}
+.source-badge-button:hover {
+    filter: brightness(.95);
+}
 .source-card {
     border: 1px solid var(--border);
     border-radius: var(--radius-md);

@@ -48,7 +48,10 @@ function isProviderSafeName(name) {
 
 function sourceBadgeButton(source, visible) {
     if (!visible) return '';
-    return `<button type="button" class="source-badge-link" onclick="focusSources('${escapeJsAttr(source)}')"
+    // Same badge classes as the Sources panel: one colour per source kind
+    // across the whole UI.  A button keeps the jump to Sources.
+    return `<button type="button" class="badge-source badge-source-${escapeHtml(source)} source-badge-button"
+        onclick="focusSources('${escapeJsAttr(source)}')"
         title="${t('source.showInPanel')}">${escapeHtml(source)}</button>`;
 }
 
@@ -200,7 +203,7 @@ function renderTools(tools, filtersActive = false) {
             <td><span class="ns-chevron">${SVG_CHEVRON}</span></td>
             <td>
                 <button type="button" class="ns-link" onclick="event.stopPropagation(); gotoSources({ namespace: '${escapeJsAttr(ns)}' })" title="${t('ns.viewSource')}">${escapeHtml(ns)}</button>
-                ${nsSourceBadge ? `<button type="button" class="source-badge-link" onclick="event.stopPropagation(); focusSources('${escapeJsAttr(nsSources[0])}')" title="${t('source.showInPanel')}">${escapeHtml(nsSources[0])}</button>` : ''}
+                ${nsSourceBadge ? sourceBadgeButton(nsSources[0], true) : ''}
                 <span class="text-muted" style="margin-left: 8px; font-size: var(--text-small);">${children.length > 1 ? t('misc.toolCountPlural', {count: children.length}) : t('misc.toolCount', {count: children.length})}</span>
             </td>
             <td class="col-think" onclick="event.stopPropagation()">
