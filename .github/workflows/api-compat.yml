@@ -1,0 +1,55 @@
+name: API compatibility
+
+# Compares the public surface (`__all__` names, or the reachable public names,
+# and their parameters) of the latest stable vX.Y.Z tag with the working tree.
+# Removing a name or parameter fails the check unless the old spelling keeps a
+# deprecated alias or the break is recorded in scripts/dev/public_api_allowlist.json.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+    # A pull request that changes only top-level documentation (the root
+    # Markdown files, LICENSE) runs nothing: the public surface cannot have
+    # changed.  Pushes to master still run everything, so a merge commit is
+    # never under-tested.  Markdown inside src/, tests/ or scripts/ is not
+    # listed, because package data and tests can read it.
+    paths-ignore:
+      - '*.md'
+      - 'LICENSE'
+      - '.github/pull_request_template.md'
+      - '.github/ISSUE_TEMPLATE/**'
+
+# A superseded pull-request run is cancelled when its ref gets a newer one.
+# A push to master gets its own group (run id): GitHub cancels a pending run
+# in the same group even when cancel-in-progress is false.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'push' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  public-api-diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Tags are needed to find the latest stable release.
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,test,mcp,ptc]"
+
+      - name: Compare public API with the latest stable release
+        run: python scripts/dev/public_api_diff.py --github-summary
