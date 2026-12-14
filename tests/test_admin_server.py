@@ -1102,7 +1102,7 @@ def _ui_source() -> str:
 
     root = files("toolregistry.admin")
     parts = [root.joinpath("admin.html").read_text(encoding="utf-8")]
-    for sub in ("css", "js", "js/core", "js/tabs"):
+    for sub in ("css", "js", "js/components", "js/core", "js/tabs"):
         for entry in root.joinpath(sub).iterdir():
             if entry.is_file():
                 parts.append(entry.read_text(encoding="utf-8"))
