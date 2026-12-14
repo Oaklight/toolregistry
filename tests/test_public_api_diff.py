@@ -376,7 +376,16 @@ def test_public_modules_are_unique():
 
 
 def test_top_level_modules_with_all_are_listed():
-    declared = {_module_name(path) for path in SRC.glob("*.py") if _declares_all(path)}
+    # A leading underscore marks an implementation module (``_http``,
+    # ``_names``); it may declare ``__all__`` for a public facade to re-export,
+    # but it is not itself part of the compared surface.
+    declared = {
+        name
+        for name in (
+            _module_name(path) for path in SRC.glob("*.py") if _declares_all(path)
+        )
+        if not name.rpartition(".")[2].startswith("_")
+    }
     missing = declared - set(api.PUBLIC_MODULES)
     assert not missing, (
         f"Top-level modules with __all__ are not covered: {sorted(missing)}"
