@@ -139,7 +139,12 @@ class TestGetJsonSchemaOpenAI:
                 "properties": {"x": {"type": "string"}},
             },
         )
-        ops = _get_tool_ops("anthropic")
+        # llm-rosetta 0.14 renamed the provider from "anthropic" to
+        # "messages"; try the current spelling first and fall back for <0.14.
+        try:
+            ops = _get_tool_ops("messages")
+        except ValueError:
+            ops = _get_tool_ops("anthropic")
         result = ops.ir_tool_definition_to_p(ir_tool)
         assert "$schema" not in result["input_schema"]
 
