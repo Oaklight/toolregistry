@@ -358,6 +358,30 @@ function clearToolFilters() {
     filterTools();
 }
 
+// Source kinds are shown only when they occur in the live registry.  A
+// deployment without LangChain tools should not offer a LangChain filter.
+const SOURCE_KIND_LABELS = {
+    native: 'filter.sourceNative',
+    python: 'filter.sourceNative',
+    mcp: 'filter.sourceMcp',
+    openapi: 'filter.sourceOpenapi',
+    langchain: 'filter.sourceLangchain',
+};
+
+function sourceKindLabel(kind) {
+    const key = SOURCE_KIND_LABELS[kind];
+    return key ? t(key) : kind;
+}
+
+function fillSourceKindSelect(id, allLabelKey, kinds, current) {
+    const select = document.getElementById(id);
+    if (!select) return;
+    const sorted = [...new Set(kinds.filter(Boolean))].sort();
+    select.innerHTML = `<option value="">${t(allLabelKey)}</option>` +
+        sorted.map((kind) => `<option value="${escapeHtml(kind)}">${escapeHtml(sourceKindLabel(kind))}</option>`).join('');
+    select.value = sorted.includes(current) ? current : '';
+}
+
 function updateNamespaceFilter(tools) {
     const namespaces = [...new Set(tools.map(t => t.namespace || 'default'))].sort((a, b) => {
         if (a === 'default') return -1;
@@ -371,6 +395,15 @@ function updateNamespaceFilter(tools) {
         namespaces.map(ns => `<option value="${escapeHtml(ns)}">${escapeHtml(ns)}</option>`).join('');
 
     select.value = currentValue;
+
+    // Update the source filter from the sources actually registered.
+    const sourceSelect = document.getElementById('source-filter');
+    fillSourceKindSelect(
+        'source-filter',
+        'filter.allSources',
+        tools.map((tool) => tool.source),
+        sourceSelect ? sourceSelect.value : '',
+    );
 
     // Update tag filter
     const allTags = [...new Set(tools.flatMap(t => t.tags || []))].sort();
