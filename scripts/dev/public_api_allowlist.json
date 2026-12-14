@@ -1,0 +1,4 @@
+{
+  "comment": "Breaking public-API changes that are intentional. The CI job compares the latest stable vX.Y.Z tag with the working tree; every removed name/parameter must either keep a deprecated alias or be listed here with a reason and the release that introduced the break. Keys are '<module>::<name>::<change>[::<param>]'. Stale entries are reported; --strict makes them fail the run.",
+  "acknowledged": []
+}
