@@ -198,11 +198,13 @@ class TestProcessPoolBackend:
         assert "tool's exception" in str(excinfo.value)
         # The serialization failure, not the tool's own exception class,
         # could not cross the boundary.  CPython raises AttributeError
-        # through 3.13 and PicklingError from 3.14, so assert on the
-        # meaning (the local object that could not be pickled), not the
-        # serializer's exception class.
+        # through 3.13 and PicklingError from 3.14, and it words the
+        # message as "Can't get local object" on 3.12-3.13 but "Can't
+        # pickle local object" elsewhere.  Assert on the meaning (the
+        # local object that could not be pickled), not on the serializer's
+        # exception class or its exact wording.
         assert not isinstance(excinfo.value.__cause__, _UnpicklablePayloadError)
-        assert "Can't pickle local object" in str(excinfo.value.__cause__)
+        assert "local object" in str(excinfo.value.__cause__)
 
     def test_shutdown(self):
         backend = ProcessPoolBackend(max_workers=1)
