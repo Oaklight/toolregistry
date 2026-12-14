@@ -7,6 +7,34 @@ on:
     branches: [master]
 
 jobs:
+  # Detect whether the change touches code or CI. Docs-only PRs skip the test
+  # suites; a workflow edit is itself a code change, so CI changes still run
+  # the matrix and get validated. Skipped jobs count as success for required
+  # status checks, so no required check is left pending.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Push events diff against the previous commit, which must be local.
+          fetch-depth: 0
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            code:
+              - 'src/**'
+              - 'tests/**'
+              - 'pyproject.toml'
+              - 'Makefile'
+              - '.pre-commit-config.yaml'
+              - '.github/workflows/**'
+              - 'scripts/**'
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -32,6 +60,8 @@ jobs:
   # compatibility on every PR; the scheduled langchain-drift workflow watches
   # the 0.3/1.x matrix.
   test:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -56,6 +86,8 @@ jobs:
         run: python -m pytest tests/ -v
 
   test-langchain:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -81,4 +113,3 @@ jobs:
             tests/test_registration_filter.py \
             tests/test_remote_naming.py \
             tests/test_tool_source.py -v
-
