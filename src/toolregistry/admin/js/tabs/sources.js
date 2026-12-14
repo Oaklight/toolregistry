@@ -69,6 +69,16 @@ function updateSourceFilterOptions({ sources, declarations }) {
     if ([...select.options].some((option) => option.value === current)) {
         select.value = current;
     }
+
+    const kinds = new Set();
+    declarations.forEach((record) => kinds.add(displayKind(record)));
+    sources.forEach((src) => kinds.add(src.type));
+    fillSourceKindSelect(
+        'source-kind-filter',
+        'filter.allKinds',
+        [...kinds],
+        sourceFilterValue('source-kind-filter'),
+    );
 }
 
 // A declaration records the names it produced when it was applied.  An MCP
