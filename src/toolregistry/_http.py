@@ -5,6 +5,12 @@ caller that needs a base-URL client share this machinery.  It is not
 OpenAPI-specific, so it lives next to the other internal helpers rather than
 inside ``integrations/openapi``.
 
+Large bodies are first-class: a request ``data=`` may be ``bytes``, a
+file-like object, or an iterable of byte chunks, and ``stream=True`` returns
+a streaming response whose ``iter_bytes()`` yields chunks as they arrive.
+Neither path is buffered by this wrapper.  ``max_response_size`` bounds only
+a buffered response; a streaming response is not capped.
+
 Every name here is re-exported from :mod:`toolregistry.utils`, which is the
 documented compatibility surface.
 """
@@ -188,6 +194,14 @@ class _BaseUrlClient:
         return self._client.get(self._url(url), **kwargs)
 
     def request(self, method: str, url: str, **kwargs: Any) -> Any:
+        """Send a request with the base URL prepended.
+
+        ``data=`` passes through to the vendored client, which streams a
+        file-like object or an iterable of byte chunks instead of buffering
+        it.  ``stream=True`` returns a streaming response; call
+        ``iter_bytes()`` on it.  Both options keep large uploads and
+        downloads out of memory.
+        """
         return self._client.request(method, self._url(url), **kwargs)
 
     def post(self, url: str, **kwargs: Any) -> Any:
@@ -244,6 +258,14 @@ class _BaseUrlAsyncClient:
         return await self._client.get(await self._url(url), **kwargs)
 
     async def request(self, method: str, url: str, **kwargs: Any) -> Any:
+        """Send a request with the base URL prepended.
+
+        ``data=`` passes through to the vendored client, which streams a
+        file-like object or an iterable of byte chunks instead of buffering
+        it.  ``stream=True`` returns a streaming response; call
+        ``aiter_bytes()`` on it.  Both options keep large uploads and
+        downloads out of memory.
+        """
         return await self._client.request(method, await self._url(url), **kwargs)
 
     async def post(self, url: str, **kwargs: Any) -> Any:
@@ -297,7 +319,9 @@ class HttpClientConfig:
         **extra_options: Additional client parameters (e.g. verify, proxy,
             pool_size, max_response_size).  ``max_response_size`` defaults to
             :data:`DEFAULT_MAX_TOOL_RESPONSE_BYTES` (10 MiB); pass ``None`` to
-            disable the cap.
+            disable the cap.  It applies to buffered responses only: a
+            request with ``stream=True`` is not capped and must be consumed
+            through ``iter_bytes()`` / ``aiter_bytes()``.
     """
 
     # Known parameters that map directly to Client/AsyncClient constructor
