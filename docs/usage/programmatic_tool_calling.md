@@ -34,9 +34,9 @@ LLM: tool_use("programmatic_tool_call", {code: "..."})
 **关键点：**
 
 - 代码在**隔离子进程**中运行——崩溃不会影响主进程
-- 工具调用通过 `registry._invoke_raw()` 执行——**权限、启用状态和日志均被强制执行**，与 `registry.invoke()` 相同
+- 工具调用通过 `registry._invoke_raw()` 执行，权限检查、启用状态检查和日志与 `registry.invoke()` 相同
 - 只有 `print()` 输出返回给 LLM——中间结果保留在变量中
-- **建议性 AST 验证**在运行前拒绝常见危险结构（文件 I/O、不安全的导入）；它是过滤器，不是安全边界
+- **建议性 AST 验证**在运行前拒绝常见危险写法（文件 I/O、不安全的导入）。程序可以绕过它，所以不能把它当作安全边界。
 
 ## 示例：多工具编排
 
@@ -71,18 +71,18 @@ execute_tool_calls() → ThreadBackend（主进程）
 ```
 
 - **外层（ThreadBackend）**：PTC 始终在主进程线程中运行，不使用 `ProcessPoolBackend`。这确保 `registry.invoke()` 回调操作的是真实的 registry，而非 pickle 后的副本。`force_thread` 元数据标志自动强制执行此行为。
-- **内层（IpcSubprocessRuntime）**：LLM 生成的代码在隔离的执行器进程中运行，由持有与主进程协议通道的 supervisor 管理。崩溃和失控代码被限制在该进程树内；内存限制尚未强制执行（见 [codecell#30](https://github.com/Oaklight/codecell/issues/30)）。工具调用通过双向 IPC 转发回主进程。
+- **内层（IpcSubprocessRuntime）**：LLM 生成的代码在隔离的执行器进程中运行，由持有与主进程协议通道的 supervisor 启动和管理。崩溃和失控代码被限制在该进程树内。内存限制尚未实施（见 [codecell#30](https://github.com/Oaklight/codecell/issues/30)）。工具调用通过双向 IPC 转发回主进程。
 
-这意味着崩溃隔离来自 `IpcSubprocessRuntime`，而非 executor backend。
+崩溃隔离由 `IpcSubprocessRuntime` 提供，与 executor backend 无关。
 
 ## 安全模型
 
 | 层级 | 保护 |
 |------|------|
-| **建议性 AST 验证** | 在运行前拒绝 `import os`、`open()`、`eval()`、`subprocess`、网络访问等。它是过滤器，不是安全边界：有意为之的程序可以绕过（见 codecell 的 `THREAT_MODEL.md`）。 |
-| **子进程隔离** | 代码在由 supervisor 管理的独立执行器进程树中运行——崩溃和死循环被限制；CPU 和内存限制（rlimits）尚未强制执行 |
-| **权限强制** | 工具调用通过 `registry._invoke_raw()`，执行与 `registry.invoke()` 相同的权限检查和日志 |
-| **命名空间限制** | 只有已注册的工具可用——无法访问 registry 内部 |
+| **建议性 AST 验证** | 在运行前拒绝 `import os`、`open()`、`eval()`、`subprocess`、网络访问等。这只是尽力而为的检查，程序可以绕过（见 codecell 的 `THREAT_MODEL.md`）。 |
+| **子进程隔离** | 代码在由 supervisor 管理的独立执行器进程树中运行，崩溃和死循环被限制在其中。CPU 和内存限制（rlimits）尚未实施。 |
+| **权限强制** | 工具调用通过 `registry._invoke_raw()`，执行与 `registry.invoke()` 相同的权限检查和日志。 |
+| **命名空间限制** | 只有已注册的工具在作用域内，无法访问 registry 内部。 |
 
 ## 调用追踪
 
@@ -107,7 +107,7 @@ entries = log.get_entries(invocation_id=inv_id)
 ## 错误、限制与超时
 
 在 PTC 代码中，工具调用失败会抛出 `ToolError`（`RuntimeError` 的子类），带有
-`.tool`、`.error_type` 和 `.message` 属性。捕获 `RuntimeError` 即可恢复并继续：
+`.tool`、`.error_type` 和 `.message` 属性。捕获 `RuntimeError` 后可以接着跑：
 
 ```python
 try:
@@ -116,8 +116,8 @@ except RuntimeError as exc:
     print("search failed:", exc)
 ```
 
-执行超时或失败时，`programmatic_tool_call` 会返回停止前已打印的输出；超时时还会
-指出当时正在调用的工具。因超时被放弃的工具调用可能仍在主进程中完成，并产生副作用。
+执行超时或失败时，`programmatic_tool_call` 会返回停止前已打印的输出。超时消息还会
+指出当时正在调用的工具。被超时放弃的工具调用仍可能在主进程中跑完，并产生副作用。
 
 ## 配置
 
@@ -148,5 +148,5 @@ pip install toolregistry[ptc]
 
 - **无法调用未注册的工具** — 只有命名空间注入的工具可用
 - **无法在执行间保持状态** — 每次 `execute()` 在新子进程中运行
-- **无法直接访问文件或网络** — 验证器会拒绝常见尝试，但它不是安全边界；请使用已注册的工具，不要在缺少外部沙箱的情况下运行不可信代码
+- **无法直接访问文件或网络** — 验证器会拒绝常见写法，但程序可以绕过。I/O 要通过已注册的工具完成；运行不可信代码时请使用外部沙箱。
 - **无法导入任意 Python 包** — 只允许[安全的计算模块](https://github.com/Oaklight/codecell#validators)
