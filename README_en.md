@@ -36,7 +36,7 @@ toolregistry-hub (tool collection + server config)
 - **Concurrent execution** — thread and process pool backends with per-tool timeout and concurrency control
 - **Permission system** — tag-based policies (`READ_ONLY`, `DESTRUCTIVE`, `NETWORK`, etc.) with allow/deny/ask rules
 - **Tool metadata & tags** — classify tools with `ToolTag`, `ToolMetadata`, namespace support, and source tracking
-- **Admin panel** — built-in Web UI for monitoring tools, permissions, and runtime config (i18n: EN/ZH)
+- **Admin panel** — the web panel now lives in [`toolregistry-server`](https://github.com/Oaklight/toolregistry-server); `enable_admin()` forwards to it when installed
 - **Think-augmented calling** — inject chain-of-thought reasoning into tool calls ([arXiv:2601.18282](https://arxiv.org/abs/2601.18282))
 - **Declarative config** — load tool sources from JSONC/YAML config files
 - **Zero-dependency core** — HTTP client, YAML parser, JSON Schema resolver all vendored; only `pydantic` and `llm-rosetta` as runtime deps

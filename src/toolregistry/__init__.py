@@ -1,20 +1,9 @@
 from ._async_runtime import AsyncRuntime
 from ._names import qualified_tool_name
-from .admin import (
-    ADMIN_EXTENSION_API,
-    AdminContext,
-    AdminExtension,
-    AdminExtensionError,
-    AdminInfo,
-    AdminServer,
+from .execution_log import (
     ExecutionLog,
     ExecutionLogEntry,
     ExecutionStatus,
-    RequestMetrics,
-    SourceChange,
-    SourcePersistenceError,
-    SourcePersistenceHook,
-    TokenAuth,
 )
 from .errors import (
     VALIDATION_ERRORS,
@@ -70,12 +59,6 @@ __all__ = [
     "ErrorResult",
     "ResultList",
     "ToolCallResult",
-    "ADMIN_EXTENSION_API",
-    "AdminContext",
-    "AdminExtension",
-    "AdminExtensionError",
-    "AdminInfo",
-    "AdminServer",
     "AsyncPermissionHandler",
     "AsyncRuntime",
     "ChangeCallback",
@@ -92,14 +75,9 @@ __all__ = [
     "PermissionResult",
     "PermissionRule",
     "PostRegisterHook",
-    "RequestMetrics",
-    "SourceChange",
-    "SourcePersistenceError",
-    "SourcePersistenceHook",
     "ProcessPoolBackend",
     "ProgressReport",
     "ThreadBackend",
-    "TokenAuth",
     "Tool",
     "ToolMetadata",
     "ToolRegistry",
@@ -127,3 +105,44 @@ __all__ = [
 ]
 
 __version__ = "0.21.0"
+
+
+#: Names that moved to ``toolregistry_server.admin``.  Attribute access keeps
+#: working for one release when ``toolregistry-server`` is installed.
+_DEPRECATED_ADMIN_EXPORTS = frozenset(
+    {
+        "ADMIN_EXTENSION_API",
+        "AdminContext",
+        "AdminExtension",
+        "AdminExtensionError",
+        "AdminInfo",
+        "AdminServer",
+        "RequestMetrics",
+        "SourceChange",
+        "SourcePersistenceError",
+        "SourcePersistenceHook",
+        "TokenAuth",
+    }
+)
+
+
+def __getattr__(name: str) -> object:
+    """Serve deprecated admin names from ``toolregistry_server.admin``."""
+    if name not in _DEPRECATED_ADMIN_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import warnings
+
+    try:
+        from toolregistry_server import admin as _admin
+    except ImportError as exc:
+        raise ImportError(
+            f"toolregistry.{name} moved to toolregistry-server; "
+            "install it with: pip install toolregistry-server"
+        ) from exc
+    warnings.warn(
+        f"toolregistry.{name} moved to toolregistry_server.admin; "
+        "import it from there instead",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return getattr(_admin, name)
