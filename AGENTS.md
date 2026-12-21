@@ -32,7 +32,7 @@ ToolRegistry is organized around a central `ToolRegistry` class composed of
 | NamespaceMixin | `_mixins/namespace.py` | Namespace prefixing, merge, spinoff sub-registries |
 | PermissionsMixin | `_mixins/permissions.py` | Tag-based permission policies, sync/async handlers |
 | ExecutionLoggingMixin | `_mixins/logging.py` | In-memory call history (name, args, result, duration) |
-| AdminMixin | `_mixins/admin.py` | Web admin panel lifecycle |
+| AdminMixin | `_mixins/admin.py` | Deprecated lazy shim; the admin panel moved to `toolregistry-server` |
 | ChangeCallbackMixin | `_mixins/callbacks.py` | Event subscriptions (register, enable, error, etc.) |
 
 Key standalone modules:
@@ -56,7 +56,7 @@ Key standalone modules:
 | `_warnings.py` | Warning attribution to the caller's frame |
 | `llm/` | Tool discovery, result truncation, provider tool calls, Rosetta bridge |
 | `runtimes/` | PTC (Programmatic Tool Calling) bridge |
-| `admin/` | HTTP server, REST handlers, extension contract, source hook, UI |
+| `execution_log.py` | Execution log records and warning capture (kept in core) |
 | `executor/` | Thread/process pool execution backends |
 | `permissions/` | Policy engine, handler protocol, built-in rules |
 | `config/` | Declarative JSONC/YAML config loader |
@@ -86,18 +86,10 @@ src/toolregistry/
 ├── skills/                  # Agent Skills store and tool exposure
 │   ├── _store.py            # Discovery, prompts, selection, safe resources
 │   └── _tools.py            # Catalog and per-skill tool builders
-├── _mixins/                 # 8 mixin classes (see Architecture)
+├── _mixins/                 # 8 mixin classes (see Architecture; admin lifecycle is a lazy shim)
 ├── llm/                     # Discovery, truncation, tool calls, Rosetta bridge
 ├── runtimes/                # PTC (Programmatic Tool Calling) bridge
-├── admin/                   # Web admin panel (server, handlers, extensions, UI)
-│   ├── server.py            # Async HTTP server
-│   ├── handlers.py          # REST API endpoints
-│   ├── extensions.py        # Admin extension contract
-│   ├── source_hook.py       # Source persistence and status hook
-│   ├── admin.html           # Single-file SPA (i18n: EN/ZH)
-│   ├── execution_log.py     # Call history
-│   ├── auth.py              # Token auth and failure limiter
-│   └── static.py            # Asset serving
+├── execution_log.py         # Call history and warning capture
 ├── executor/                # Pluggable execution backends
 ├── permissions/             # Policy engine + built-in rules
 ├── config/                  # JSONC/YAML config loader

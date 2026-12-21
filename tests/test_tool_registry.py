@@ -901,7 +901,7 @@ class TestStructuredErrorHandling:
 
     def test_execute_tool_calls_logs_structured_error(self):
         """Test that execution errors log exception_type and traceback."""
-        from toolregistry.admin import ExecutionStatus
+        from toolregistry.execution_log import ExecutionStatus
 
         def fail_tool() -> str:
             """A tool that always fails."""

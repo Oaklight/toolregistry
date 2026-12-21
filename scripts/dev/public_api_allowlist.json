@@ -1,4 +1,60 @@
 {
   "comment": "Breaking public-API changes that are intentional. The CI job compares the latest stable vX.Y.Z tag with the working tree; every removed name/parameter must either keep a deprecated alias or be listed here with a reason and the release that introduced the break. Keys are '<module>::<name>::<change>[::<param>]'. Stale entries are reported; --strict makes them fail the run.",
-  "acknowledged": []
+  "acknowledged": [
+    {
+      "key": "toolregistry::ADMIN_EXTENSION_API::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::AdminContext::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::AdminExtension::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::AdminExtensionError::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::AdminInfo::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::AdminServer::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::RequestMetrics::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::SourceChange::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::SourcePersistenceError::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::SourcePersistenceHook::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    },
+    {
+      "key": "toolregistry::TokenAuth::removed",
+      "reason": "Admin panel moved to toolregistry_server.admin; toolregistry.__getattr__ lazily forwards the name with a DeprecationWarning while toolregistry-server is installed",
+      "target": "0.22.0"
+    }
+  ]
 }

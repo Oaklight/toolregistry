@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from ..admin import AdminExtension, AdminInfo, AdminServer, SourcePersistenceHook
     from ..config import ToolConfig
     from ..tool_registry import ToolRegistry
+
+_MOVE_MESSAGE = (
+    "the admin panel moved to toolregistry-server; "
+    "install it with: pip install toolregistry-server"
+)
 
 
 class AdminMixin:
@@ -17,7 +21,7 @@ class AdminMixin:
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-        self._admin_server: AdminServer | None = None
+        self._admin_server: Any | None = None
 
     def enable_admin(
         self,
@@ -28,10 +32,10 @@ class AdminMixin:
         auth_token: str | None = None,
         config: ToolConfig | None = None,
         allow_private_hosts: bool = False,
-        extensions: Iterable[AdminExtension] | None = None,
-        source_hook: SourcePersistenceHook | None = None,
+        extensions: Iterable[Any] | None = None,
+        source_hook: Any | None = None,
         trusted_proxies: Sequence[str] = (),
-    ) -> AdminInfo:
+    ) -> Any:
         """Enable the admin panel.
 
         Starts an HTTP server that provides a REST API and optional web UI
@@ -65,7 +69,8 @@ class AdminMixin:
             trusted_proxies: Addresses or CIDR ranges of reverse proxies
                 whose ``X-Forwarded-For`` header is trusted for the
                 authentication throttle key.  Empty keeps the peer
-                address as the key; see :class:`~toolregistry.admin.AdminServer`.
+                address as the key; see
+                :class:`~toolregistry_server.admin.AdminServer`.
 
         Returns:
             AdminInfo containing server details including URL and token.
@@ -87,7 +92,10 @@ class AdminMixin:
 
         from typing import cast
 
-        from ..admin import AdminServer
+        try:
+            from toolregistry_server.admin import AdminServer
+        except ImportError as exc:
+            raise ImportError(_MOVE_MESSAGE) from exc
 
         self._admin_server = AdminServer(
             registry=cast("ToolRegistry", self),
@@ -119,7 +127,7 @@ class AdminMixin:
             self._admin_server.stop()
             self._admin_server = None
 
-    def get_admin_info(self) -> AdminInfo | None:
+    def get_admin_info(self) -> Any | None:
         """Get admin panel info if running.
 
         Returns:

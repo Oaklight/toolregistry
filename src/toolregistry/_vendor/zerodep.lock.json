@@ -18,14 +18,6 @@
       "upstream_hash": "a2c34895b77fe4c4e157d76b86193e819a8300f6158357e275fa3c7b4eacd9d8",
       "version": "0.8.0"
     },
-    "httpserver": {
-      "files": {
-        "httpserver.py": "9564fe44ccdc78071acb90517ae401836e60c13a56c52b2c39335c7183c61bb2"
-      },
-      "requested": true,
-      "upstream_hash": "451322d0d99049354bfa958d2cbbbb568624af8698ef8bbc461fe2589e90c4db",
-      "version": "0.9.1"
-    },
     "jsonschema": {
       "files": {
         "jsonschema.py": "b71345a9ff67c6ad5377c459edfb61512511750fca01ec1c655e7ec196c6fc9f"

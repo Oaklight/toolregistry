@@ -592,7 +592,7 @@ class TestWarningCollector:
         """Warning-level log messages are captured."""
         import logging
 
-        from toolregistry.admin.execution_log import warning_collector
+        from toolregistry.execution_log import warning_collector
 
         logger = logging.getLogger("toolregistry.test_capture")
 
@@ -606,7 +606,7 @@ class TestWarningCollector:
         """Messages below WARNING are not captured."""
         import logging
 
-        from toolregistry.admin.execution_log import warning_collector
+        from toolregistry.execution_log import warning_collector
 
         logger = logging.getLogger("toolregistry.test_ignore")
 
@@ -621,7 +621,7 @@ class TestWarningCollector:
         """The scoped handler is removed when the context exits."""
         import logging
 
-        from toolregistry.admin.execution_log import warning_collector
+        from toolregistry.execution_log import warning_collector
 
         logger = logging.getLogger("toolregistry.test_cleanup")
         handlers_before = len(logger.handlers)
@@ -635,7 +635,7 @@ class TestWarningCollector:
         """ERROR-level messages are also captured (>= WARNING)."""
         import logging
 
-        from toolregistry.admin.execution_log import warning_collector
+        from toolregistry.execution_log import warning_collector
 
         logger = logging.getLogger("toolregistry.test_error_level")
 

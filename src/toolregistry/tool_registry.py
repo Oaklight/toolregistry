@@ -1085,7 +1085,7 @@ class ToolRegistry(
             RuntimeError: If the tool is disabled.
             PermissionError: If denied by permission policy.
         """
-        from .admin import ExecutionStatus
+        from .execution_log import ExecutionStatus
 
         tool_obj = self.get_tool(tool_name)
         if tool_obj is None:
@@ -1142,7 +1142,7 @@ class ToolRegistry(
             invocation_id: Invocation ID for log grouping.
             warnings: Warning messages captured during execution.
         """
-        from .admin import ExecutionStatus
+        from .execution_log import ExecutionStatus
 
         if error is not None:
             if isinstance(error, _ToolError):
@@ -1260,7 +1260,7 @@ class ToolRegistry(
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
-        from .admin.execution_log import warning_collector
+        from .execution_log import warning_collector
 
         start = time.perf_counter()
         with warning_collector("toolregistry") as wc:
@@ -1351,7 +1351,7 @@ class ToolRegistry(
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
-        from .admin.execution_log import warning_collector
+        from .execution_log import warning_collector
 
         start = time.perf_counter()
         # The backend calls fn(**kwargs), so the thunk collects them back
@@ -1406,7 +1406,7 @@ class ToolRegistry(
         Returns the :class:`Tool` on success; raises ``KeyError`` /
         ``RuntimeError`` / ``PermissionError`` on failure.
         """
-        from .admin import ExecutionStatus
+        from .execution_log import ExecutionStatus
 
         tool_obj = self.get_tool(tool_name)
         if tool_obj is None:
@@ -1511,7 +1511,7 @@ class ToolRegistry(
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
-        from .admin.execution_log import warning_collector
+        from .execution_log import warning_collector
 
         start = time.perf_counter()
         outcome: Any
@@ -1840,7 +1840,7 @@ class ToolRegistry(
         """
         if self._execution_log is None:
             return
-        from .admin import ExecutionLogEntry
+        from .execution_log import ExecutionLogEntry
 
         entry = ExecutionLogEntry.create(
             tool_name=tool_name,
@@ -2032,7 +2032,7 @@ class ToolRegistry(
         call_arguments: dict[str, dict],
     ) -> tuple[dict[str, Any], dict[str, tuple[str, ...]]]:
         """Submit + collect each call in order (used when an unsafe tool is present)."""
-        from .admin.execution_log import warning_collector
+        from .execution_log import warning_collector
 
         raw_results: dict[str, Any] = {}
         call_warnings: dict[str, tuple[str, ...]] = {}
@@ -2061,7 +2061,7 @@ class ToolRegistry(
         On the sync path, ``_resolve_backend`` promotes inline to thread,
         so every tool gets a pool handle — submit-all then collect-all.
         """
-        from .admin.execution_log import warning_collector
+        from .execution_log import warning_collector
         from .executor import ExecutionHandle
 
         raw_results: dict[str, Any] = {}
@@ -2132,7 +2132,7 @@ class ToolRegistry(
         :class:`_ToolError` on failure.  *warnings* contains any
         WARNING-level log messages captured during execution.
         """
-        from .admin.execution_log import warning_collector
+        from .execution_log import warning_collector
 
         tool_obj = self.get_tool(tc.name)
         if tool_obj is None:

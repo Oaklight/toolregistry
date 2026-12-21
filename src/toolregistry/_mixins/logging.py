@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ..admin import ExecutionLog
+    from ..execution_log import ExecutionLog
 
 
 class ExecutionLoggingMixin:
@@ -49,7 +49,7 @@ class ExecutionLoggingMixin:
             stats = log.get_stats()
             ```
         """
-        from ..admin import ExecutionLog
+        from ..execution_log import ExecutionLog
 
         self._execution_log = ExecutionLog(
             max_entries=max_entries, full_record=full_record
