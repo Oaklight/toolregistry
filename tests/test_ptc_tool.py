@@ -194,7 +194,9 @@ class TestNamespaceAliases:
             return "namespaced"
 
         reg.register(a, name="x_y")
-        reg.register(b, name="x-y")
+        # Registration normalizes "-" to "_", but keeps "/", so the two
+        # registered names stay distinct until the alias mapping collides.
+        reg.register(b, name="x/y")
         ns = PtcTool(reg)._build_namespace("tr_ptc_test")
         # The valid identifier keeps its spelling; the other tool is aliased.
         assert ns["x_y"]() == "plain"
