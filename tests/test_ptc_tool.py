@@ -1,8 +1,16 @@
 """Tests for the PtcTool (PTC meta-tool)."""
 
+import threading
+
 import pytest
 
-from toolregistry import ToolRegistry
+from toolregistry import (
+    PermissionPolicy,
+    PermissionResult,
+    ToolMetadata,
+    ToolRegistry,
+    ToolTag,
+)
 from toolregistry.runtimes import PTC_TOOL_NAME, PtcTool
 
 
@@ -148,3 +156,189 @@ class TestRegistryIntegration:
         tool = registry.get_tool(PTC_TOOL_NAME)
         result = tool.run({"code": "print(add(a=100, b=200))"})
         assert "300" in result
+
+
+class TestNamespaceAliases:
+    """Tool names that are not Python identifiers are exposed as aliases."""
+
+    @pytest.fixture
+    def namespaced(self):
+        reg = ToolRegistry()
+
+        def grep(pattern: str) -> str:
+            """Search."""
+            return f"grep:{pattern}"
+
+        def read(path: str) -> str:
+            """Read."""
+            return f"read:{path}"
+
+        reg.register(grep, namespace="fs/file_search")
+        reg.register(read, namespace="reader")
+        return reg
+
+    def test_separators_become_underscores(self, namespaced):
+        result = PtcTool(namespaced).execute(
+            "print(fs_file_search_grep(pattern='x'), reader_read(path='p'))"
+        )
+        assert "grep:x" in result
+        assert "read:p" in result
+
+    def test_alias_collision_gets_numeric_suffix(self):
+        reg = ToolRegistry()
+
+        def a() -> str:
+            return "plain"
+
+        def b() -> str:
+            return "namespaced"
+
+        reg.register(a, name="x_y")
+        reg.register(b, name="x-y")
+        ns = PtcTool(reg)._build_namespace("tr_ptc_test")
+        # The valid identifier keeps its spelling; the other tool is aliased.
+        assert ns["x_y"]() == "plain"
+        assert ns["x_y_2"]() == "namespaced"
+
+    def test_keyword_and_leading_digit(self):
+        from toolregistry.runtimes._ptc_tool import _python_alias
+
+        assert _python_alias("class", set()) == "class_"
+        assert _python_alias("1-tool", set()) == "_1_tool"
+        assert _python_alias("a-b", {"a_b"}) == "a_b_2"
+
+
+class TestRunErrors:
+    def test_rejected_code_returns_reason(self, registry):
+        registry.ptc.enable()
+        tool = registry.get_tool(PTC_TOOL_NAME)
+        result = tool.run({"code": "import os"})
+        assert result.startswith("Error: code rejected")
+        assert "Import not allowed" in result
+
+    def test_syntax_error_returns_reason(self, registry):
+        registry.ptc.enable()
+        tool = registry.get_tool(PTC_TOOL_NAME)
+        result = tool.run({"code": "def"})
+        assert result.startswith("Error: code rejected")
+
+    def test_execute_still_raises(self, registry):
+        with pytest.raises(ValueError):
+            PtcTool(registry).execute("import os")
+
+    def test_description_documents_naming_and_errors(self):
+        from toolregistry.runtimes import PTC_TOOL_DESCRIPTION
+
+        assert "underscore" in PTC_TOOL_DESCRIPTION
+        assert "RuntimeError" in PTC_TOOL_DESCRIPTION
+
+
+class TestCodecell03Features:
+    """PTC behaviour from codecell 0.3.0: partial output, limits, ToolError."""
+
+    @pytest.fixture
+    def blocking_registry(self):
+        reg = ToolRegistry()
+        release = threading.Event()
+
+        def wait_tool() -> str:
+            """Block until released."""
+            release.wait(30)
+            return "late"
+
+        reg.register(wait_tool)
+        yield reg, release
+        release.set()
+
+    def test_timeout_names_inflight_tool_and_keeps_partial_output(
+        self, blocking_registry
+    ):
+        reg, _ = blocking_registry
+        result = PtcTool(reg).execute(
+            "print('before')\nwait_tool()",
+            timeout=2,
+        )
+        assert result.startswith("Error: execution timed out")
+        assert "wait_tool" in result
+        assert "before" in result
+
+    def test_tool_timeout_surfaces_tool_error_in_code(self, blocking_registry):
+        reg, _ = blocking_registry
+        code = (
+            "try:\n"
+            "    wait_tool()\n"
+            "except ToolError as exc:\n"
+            "    print(type(exc).__name__, exc.tool, exc.error_type)\n"
+        )
+        result = PtcTool(reg, tool_timeout=0.5).execute(code)
+        assert "ToolError wait_tool ToolTimeout" in result
+
+    def test_max_tool_calls_rejects_extra_calls(self, registry):
+        code = (
+            "print(add(a=1, b=2))\n"
+            "try:\n"
+            "    multiply(a=2, b=3)\n"
+            "except ToolError as exc:\n"
+            "    print(exc.error_type)\n"
+        )
+        result = PtcTool(registry, max_tool_calls=1).execute(code)
+        assert "3" in result
+        assert "ToolCallLimit" in result
+
+    def test_tool_error_exposes_tool_and_message(self):
+        reg = ToolRegistry()
+
+        def boom() -> str:
+            """Always fails."""
+            raise ValueError("bad input")
+
+        reg.register(boom)
+        code = (
+            "try:\n"
+            "    boom()\n"
+            "except ToolError as exc:\n"
+            "    print(exc.tool, exc.error_type, exc.message)\n"
+        )
+        result = PtcTool(reg).execute(code)
+        assert "boom ValueError bad input" in result
+
+    def test_failure_keeps_partial_stdout(self, registry):
+        result = PtcTool(registry).execute("print('partial')\n1 / 0")
+        assert "ZeroDivisionError" in result
+        assert "partial" in result
+
+    def test_permission_denied_tool_raises_and_does_not_run(self):
+        reg = ToolRegistry()
+        calls: list[str] = []
+
+        def danger() -> str:
+            """Do the dangerous thing."""
+            calls.append("ran")
+            return "done"
+
+        reg.register(danger, metadata=ToolMetadata(tags={ToolTag.DESTRUCTIVE}))
+        reg.set_permission_policy(
+            PermissionPolicy(rules=[], fallback=PermissionResult.DENY)
+        )
+        code = (
+            "try:\n"
+            "    danger()\n"
+            "except RuntimeError as exc:\n"
+            "    print(type(exc).__name__, exc)\n"
+        )
+        result = PtcTool(reg).execute(code)
+        assert "PermissionError" in result
+        assert "denied" in result
+        assert calls == []
+
+    def test_invalid_limits_rejected_early(self, registry):
+        with pytest.raises(ValueError, match="tool_timeout"):
+            PtcTool(registry, tool_timeout=0)
+        with pytest.raises(ValueError, match="max_tool_calls"):
+            PtcTool(registry, max_tool_calls=-1)
+
+    def test_enable_passes_limits(self, registry):
+        registry.ptc.enable(tool_timeout=5, max_tool_calls=3)
+        assert registry.ptc.enabled
+        assert PTC_TOOL_NAME in registry
+        registry.ptc.disable()

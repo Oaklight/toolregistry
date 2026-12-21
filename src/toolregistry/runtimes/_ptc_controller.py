@@ -22,11 +22,22 @@ PTC_TOOL_NAME = "programmatic_tool_call"
 
 PTC_TOOL_DESCRIPTION = (
     "Write Python code to orchestrate multiple tool calls in a single block. "
-    "Registered tools are available as callable functions — call them "
-    "directly (e.g. ``result = search(query='...')``). "
-    "Only print() output is returned to you. "
-    "This is NOT a general Python runtime — file I/O, network access, "
-    "and unsafe imports are blocked."
+    "Registered tools are available as callable functions that take keyword "
+    "arguments only (e.g. ``result = search(query='...')``). "
+    "A tool name that is not a valid Python identifier is exposed with every "
+    "other character replaced by an underscore: ``fs/file_search-grep`` is "
+    "``fs_file_search_grep``. "
+    "A call returns the tool's result as a Python value; a failed call raises "
+    "``ToolError``, a ``RuntimeError`` subclass with ``.tool``, "
+    "``.error_type`` and ``.message``, so wrap calls in try/except to "
+    "continue. "
+    "Only print() output is returned to you, so print what you need; a "
+    "timeout also returns what was printed and names the tool call that was "
+    "in flight. "
+    "State does not persist between calls. "
+    "This is NOT a general Python runtime — file I/O, network access and "
+    "unsafe imports are rejected by an advisory AST validator, not a "
+    "security boundary; use a registered tool for those."
 )
 
 
@@ -39,8 +50,9 @@ class PtcController:
 
     The controller delegates code execution to a ``codecell``
     runtime (default: ``IpcSubprocessRuntime``).  Tool calls inside
-    the executed code go through ``registry.invoke()`` with full
-    permission and logging enforcement.
+    the executed code go through ``registry._invoke_raw()``, which
+    applies the same access control (enable state, permissions) and
+    logging as ``registry.invoke()``.
 
     Args:
         registry: The owning :class:`ToolRegistry` instance.
@@ -74,6 +86,8 @@ class PtcController:
         *,
         timeout: float = 30,
         runtime: Any = None,
+        tool_timeout: float | None = None,
+        max_tool_calls: int | None = None,
     ) -> None:
         """Enable PTC and register the ``programmatic_tool_call`` tool.
 
@@ -81,13 +95,21 @@ class PtcController:
         ``ValueError``.  Call :meth:`disable` first to reconfigure.
 
         Args:
-            timeout: Default execution timeout in seconds.
+            timeout: Default execution timeout in seconds, including time
+                spent inside tool calls.
             runtime: Optional codecell runtime instance (must implement
                 ``BaseRuntime``).  If ``None``, uses
                 ``codecell.IpcSubprocessRuntime(PythonValidator())``.
+            tool_timeout: Optional per-tool-call timeout in seconds.  On
+                expiry the code receives a ``ToolError`` with
+                ``error_type == "ToolTimeout"`` and continues.
+            max_tool_calls: Optional cap on tool calls answered per
+                execution.  Calls beyond the cap raise ``ToolError`` with
+                ``error_type == "ToolCallLimit"``.
 
         Raises:
-            ValueError: If PTC is already enabled.
+            ValueError: If PTC is already enabled, ``tool_timeout`` is not
+                positive, or ``max_tool_calls`` is negative.
             ImportError: If the ``codecell`` package is not installed.
                 Install with ``pip install toolregistry[ptc]``.
         """
@@ -104,10 +126,12 @@ class PtcController:
             self._registry,
             timeout=timeout,
             runtime=runtime,
+            tool_timeout=tool_timeout,
+            max_tool_calls=max_tool_calls,
         )
 
         code_tool = Tool.from_function(
-            executor.execute,
+            executor.run,
             name=PTC_TOOL_NAME,
             description=PTC_TOOL_DESCRIPTION,
             # Must run in the main process: its IPC tool callbacks go
