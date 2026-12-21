@@ -71,7 +71,7 @@ toolregistry/
 │   ├── registration.py     #   register() / register_async() 统一入口
 │   ├── namespace.py        #   命名空间管理、merge/spinoff
 │   ├── permissions.py      #   权限策略集成
-│   ├── admin.py            #   管理面板生命周期
+│   ├── admin.py            #   指向 toolregistry-server 的已弃用惰性 shim
 │   ├── enable_disable.py   #   工具启用/禁用控制
 │   ├── logging.py          #   执行日志记录
 │   └── callbacks.py        #   变更事件回调
@@ -101,12 +101,6 @@ toolregistry/
 │   ├── anthropic/          #   Anthropic 格式
 │   └── gemini/             #   Google Gemini 格式
 │
-├── admin/                  # Web 管理面板
-│   ├── server.py           #   AdminServer（标准库 HTTP）
-│   ├── handlers.py         #   REST API 请求处理
-│   ├── execution_log.py    #   ExecutionLog 与 ExecutionLogEntry
-│   └── auth.py             #   基于 Token 的认证
-│
 ├── config/                 # 配置文件加载
 ├── hub/                    # ToolRegistry Hub 集成
 └── _vendor/                # 内置零依赖工具
@@ -128,7 +122,7 @@ toolregistry/
 | `PermissionsMixin` | 权限策略的挂载与执行前检查 |
 | `EnableDisableMixin` | 运行时启用 / 禁用单个工具 |
 | `ExecutionLoggingMixin` | 执行日志集成 |
-| `AdminMixin` | 管理面板生命周期（`start_admin()` / `stop_admin()`） |
+| `AdminMixin` | 已弃用的惰性 shim，管理面板位于 `toolregistry-server` |
 | `ChangeCallbackMixin` | `on_change()` 回调，响应工具注册/移除事件 |
 
 这种组合模式使每个关注点隔离且可独立测试，同时对外呈现统一的 `ToolRegistry` API。
@@ -333,12 +327,7 @@ registry.get_schemas(api_format="gemini")
 
 ### 管理面板
 
-内置的 Web UI 和 REST API，用于运行时检视注册表状态：
-
-- 查看所有已注册工具、Schema、元数据和命名空间
-- 浏览执行日志（计时、参数、结果）
-- 基于 Token 的认证，适用于生产环境
-- 通过 `registry.start_admin()` 在本地 HTTP 端口启动
+管理面板已移到 [toolregistry-server](https://github.com/Oaklight/toolregistry-server)。安装该包后，`registry.enable_admin()` 会转发到它。
 
 ### 执行日志
 
@@ -352,4 +341,4 @@ registry.get_schemas(api_format="gemini")
 
 通过 `registry.on_change()` 注册回调，响应工具生命周期事件（注册、移除、启用/禁用）。适用于动态 UI、日志记录或触发 Schema 重新生成。
 
-详见[管理面板](../admin/index.md)章节。
+管理面板已移到 [toolregistry-server](https://github.com/Oaklight/toolregistry-server)。

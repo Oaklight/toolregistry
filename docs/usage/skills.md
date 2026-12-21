@@ -191,4 +191,4 @@ system_prompt = (
 
 - [ToolRegistry API](../api/core/toolregistry.md) — 方法参考
 - [声明式配置](configuration.md) — 完整配置格式
-- [管理面板](../admin/index.md) — 面板概览
+- [管理面板](https://github.com/Oaklight/toolregistry-server) — 已移到 toolregistry-server

@@ -159,4 +159,5 @@ NAT64 本地使用前缀（`64:ff9b:1::/48`）整段拒绝。RFC 8215 将 IPv4 �
 ## 另见
 
 - [迁移到 0.20](../../guides/migrating-to-0.20.md) —— 恢复旧行为的各个开关
-- [管理面板：安全性](../../admin/security.md) —— 管理面板自己的开关与限流
+- 管理面板（含其安全开关与限流）已移到
+  [toolregistry-server](https://github.com/Oaklight/toolregistry-server)
