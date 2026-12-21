@@ -45,6 +45,8 @@ except ImportError as _exc:
         "Install it with: pip install toolregistry[ptc]"
     ) from _exc
 
+import keyword
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -53,6 +55,33 @@ if TYPE_CHECKING:
 
 from ._protocol import DirectProjection, ToolProjection, validate_namespace
 from ._ptc_controller import PTC_TOOL_NAME
+
+
+def _python_alias(name: str, taken: set[str]) -> str:
+    """Return a valid Python identifier for tool *name*, unique in *taken*.
+
+    Every character outside ``[A-Za-z0-9_]`` becomes ``_`` (``fs/file_search-grep``
+    -> ``fs_file_search_grep``).  A leading digit or a keyword gets a ``_``
+    prefix or suffix.  A collision with a name already in *taken* appends a
+    numeric suffix, so two tools never share one callable.
+
+    Args:
+        name: Registered tool name.
+        taken: Identifiers already in use; the result is not added to it.
+
+    Returns:
+        A valid, unused identifier.
+    """
+    alias = re.sub(r"\W", "_", name)
+    if not alias or alias[0].isdigit():
+        alias = f"_{alias}"
+    if keyword.iskeyword(alias):
+        alias = f"{alias}_"
+    candidate, n = alias, 2
+    while candidate in taken:
+        candidate = f"{alias}_{n}"
+        n += 1
+    return candidate
 
 
 class PtcTool:
@@ -69,11 +98,14 @@ class PtcTool:
     execution.
 
     Safety model:
-        - **Subprocess isolation** — crashes, OOM, infinite loops
-          in code cannot affect the main process
-        - **AST validation** blocks dangerous constructs before execution
-        - **IPC tool calling** — tools run in main process via
-          ``registry.invoke()`` with full permissions and logging
+        - **Subprocess isolation** — crashes and runaway code run in a
+          separate process tree; memory limits are not enforced yet
+        - **Advisory AST validation** — rejects common dangerous
+          constructs before execution; it is a filter, not a security
+          boundary (see codecell's ``THREAT_MODEL.md``)
+        - **IPC tool calling** — tools run in the main process through
+          ``registry._invoke_raw()``, with the same access control
+          (enable state, permissions) and logging as ``registry.invoke()``
         - **No cloudpickle** — tools never cross the process boundary
 
     Args:
@@ -81,6 +113,17 @@ class PtcTool:
         timeout: Default execution timeout in seconds.
         runtime: Optional codecell runtime instance.  If ``None``,
             uses ``IpcSubprocessRuntime(PythonValidator())``.
+        tool_timeout: Optional per-tool-call timeout in seconds.  A call
+            that exceeds it raises ``ToolError`` with
+            ``error_type == "ToolTimeout"`` inside the code; the abandoned
+            tool call may still finish in the main process.
+        max_tool_calls: Optional cap on the number of tool calls answered
+            in one execution.  Calls beyond the cap raise ``ToolError``
+            with ``error_type == "ToolCallLimit"``.
+
+    Raises:
+        ValueError: If ``tool_timeout`` is not positive or
+            ``max_tool_calls`` is negative.
     """
 
     def __init__(
@@ -88,9 +131,18 @@ class PtcTool:
         registry: ToolRegistry,
         timeout: float = 30,
         runtime: Any = None,
+        *,
+        tool_timeout: float | None = None,
+        max_tool_calls: int | None = None,
     ) -> None:
+        if tool_timeout is not None and tool_timeout <= 0:
+            raise ValueError("tool_timeout must be > 0 or None")
+        if max_tool_calls is not None and max_tool_calls < 0:
+            raise ValueError("max_tool_calls must be >= 0 or None")
         self._registry = registry
         self._timeout = timeout
+        self._tool_timeout = tool_timeout
+        self._max_tool_calls = max_tool_calls
         self.last_invocation_id: str | None = None
 
         if runtime is not None:
@@ -114,14 +166,22 @@ class PtcTool:
         """
         projections: dict[str, ToolProjection] = {}
         registry = self._registry
-        for name in registry.list_tools():
-            if name == PTC_TOOL_NAME:
-                continue
+        names = [n for n in registry.list_tools() if n != PTC_TOOL_NAME]
+        # Names that are already identifiers keep their spelling; the rest get
+        # an alias.  Reserving the valid names first stops an alias from
+        # taking one that a later tool owns.
+        taken = {n for n in names if n.isidentifier() and not keyword.iskeyword(n)}
+        for name in names:
             tool = registry.get_tool(name)
             if tool is None:
                 continue
 
             tool_name = tool.name
+            if tool_name in taken:
+                exposed = tool_name
+            else:
+                exposed = _python_alias(tool_name, taken)
+                taken.add(exposed)
 
             def _make_invoke_fn(tn: str) -> Callable[..., Any]:
                 def fn(**kwargs: Any) -> Any:
@@ -133,8 +193,8 @@ class PtcTool:
 
                 return fn
 
-            projections[tool_name] = DirectProjection(
-                name=tool_name,
+            projections[exposed] = DirectProjection(
+                name=exposed,
                 fn=_make_invoke_fn(tool_name),
                 doc=tool.description,
             )
@@ -148,7 +208,8 @@ class PtcTool:
         Tools registered in the registry are available as callable
         functions — the LLM can call them directly in the code.
         Tool execution happens in the main process via
-        ``registry.invoke()`` with permissions and logging.
+        ``registry._invoke_raw()`` with the same access control and
+        logging as ``registry.invoke()``.
 
         Use ``print()`` to produce output; only stdout is captured
         and returned.
@@ -174,17 +235,62 @@ class PtcTool:
         ns = self._build_namespace(inv_id)
         effective_timeout = timeout if timeout is not None else self._timeout
 
+        limits: dict[str, Any] = {}
+        if self._tool_timeout is not None:
+            limits["tool_timeout"] = self._tool_timeout
+        if self._max_tool_calls is not None:
+            limits["max_tool_calls"] = self._max_tool_calls
+
         result = self._runtime.execute(
             code,
             namespace=ns,
             timeout=effective_timeout,
+            **limits,
         )
 
         if result.timed_out:
-            return "Error: execution timed out"
+            message = "Error: execution timed out"
+            timeout_tool = getattr(result, "timeout_tool", None)
+            if timeout_tool:
+                message += f" while calling tool '{timeout_tool}'"
+            return self._append_remaining_output(message, result)
 
         if result.return_code != 0:
             error = result.stderr.strip()
-            return f"Error:\n{error}" if error else "Error: execution failed"
+            message = f"Error:\n{error}" if error else "Error: execution failed"
+            return self._append_remaining_output(message, result)
 
         return result.stdout
+
+    @staticmethod
+    def _append_remaining_output(message: str, result: Any) -> str:
+        """Add output produced before a timeout or a failure to *message*."""
+        parts = [message]
+        stdout = result.stdout.rstrip("\n")
+        if stdout:
+            parts.append(stdout)
+        stderr = result.stderr.rstrip("\n")
+        if stderr and stderr not in message:
+            parts.append(stderr)
+        return "\n".join(parts)
+
+    def run(self, code: str, timeout: float | None = None) -> str:
+        """Execute *code* and report a rejected program as text.
+
+        :meth:`execute` raises ``ValueError`` when the AST validator blocks
+        the code and ``SyntaxError`` when it does not parse.  A caller that
+        is an LLM tool loop sees only a generic failure for either, so this
+        entry point returns the reason as an ``"Error:"`` string, the same
+        shape a runtime failure has.
+
+        Args:
+            code: Python source code to execute.
+            timeout: Maximum seconds before the subprocess is killed.
+
+        Returns:
+            Captured stdout, or an ``"Error:"`` message.
+        """
+        try:
+            return self.execute(code, timeout=timeout)
+        except (ValueError, SyntaxError) as exc:
+            return f"Error: code rejected before execution: {exc}"
