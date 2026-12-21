@@ -34,9 +34,9 @@ LLM: tool_use("programmatic_tool_call", {code: "..."})
 **Key points:**
 
 - Code runs in an **isolated subprocess** — crashes don't affect the main process
-- Tool calls go through `registry._invoke_raw()` — **permissions, enable state, and logging are enforced**, the same as `registry.invoke()`
+- Tool calls go through `registry._invoke_raw()`, which applies the same permission checks, enable state, and logging as `registry.invoke()`
 - Only `print()` output is returned to the LLM — intermediate results stay in variables
-- An **advisory AST validator** rejects common dangerous constructs (file I/O, unsafe imports) before execution; it is a filter, not a security boundary
+- An **advisory AST validator** rejects common dangerous constructs (file I/O, unsafe imports) before execution. A program can get around it, so do not rely on it as a security boundary.
 
 ## Example: multi-tool orchestration
 
@@ -71,18 +71,18 @@ execute_tool_calls() → ThreadBackend (main process)
 ```
 
 - **Outer layer (ThreadBackend)**: PTC always runs in the main process thread, never in `ProcessPoolBackend`. This ensures `registry.invoke()` callbacks operate on the real registry — not a pickled copy. The `force_thread` metadata flag enforces this automatically.
-- **Inner layer (IpcSubprocessRuntime)**: LLM-generated code runs in an isolated executor process managed by a supervisor that owns the protocol channel to the main process. Crashes and runaway code are contained in that process tree; memory limits are not enforced yet (see [codecell#30](https://github.com/Oaklight/codecell/issues/30)). Tool calls are forwarded back to the main process via bidirectional IPC.
+- **Inner layer (IpcSubprocessRuntime)**: LLM-generated code runs in an isolated executor process. A supervisor that owns the protocol channel to the main process starts and manages it. Crashes and runaway code stay inside that process tree. Memory limits are not enforced yet (see [codecell#30](https://github.com/Oaklight/codecell/issues/30)). Tool calls are forwarded back to the main process over bidirectional IPC.
 
-This means crash isolation comes from `IpcSubprocessRuntime`, not from the executor backend.
+Crash isolation is provided by `IpcSubprocessRuntime`, independently of the executor backend.
 
 ## Safety model
 
 | Layer | Protection |
 |-------|-----------|
-| **Advisory AST validation** | Rejects `import os`, `open()`, `eval()`, `subprocess`, network access, etc. before execution. It is a filter, not a security boundary: a determined program can bypass it (see codecell's `THREAT_MODEL.md`). |
-| **Subprocess isolation** | Code runs in a separate executor process tree owned by a supervisor — crashes and runaway loops are contained; CPU and memory limits (rlimits) are not enforced yet |
-| **Permission enforcement** | Tool calls go through `registry._invoke_raw()` with the same permission checks and logging as `registry.invoke()` |
-| **Namespace restriction** | Only registered tools are available — no access to registry internals |
+| **Advisory AST validation** | Rejects `import os`, `open()`, `eval()`, `subprocess`, network access, etc. before execution. The check is best effort; a program can bypass it (see codecell's `THREAT_MODEL.md`). |
+| **Subprocess isolation** | Code runs in a separate executor process tree owned by a supervisor. Crashes and runaway loops stay contained. CPU and memory limits (rlimits) are not enforced yet. |
+| **Permission enforcement** | Tool calls go through `registry._invoke_raw()`, which applies the same permission checks and logging as `registry.invoke()`. |
+| **Namespace restriction** | Only registered tools are in scope; registry internals are not reachable. |
 
 ## Invocation tracking
 
@@ -108,7 +108,7 @@ entries = log.get_entries(invocation_id=inv_id)
 
 Inside PTC code a failed tool call raises `ToolError`, a `RuntimeError`
 subclass with `.tool`, `.error_type` and `.message`. Catch `RuntimeError`
-to recover and keep going:
+to continue:
 
 ```python
 try:
@@ -117,9 +117,9 @@ except RuntimeError as exc:
     print("search failed:", exc)
 ```
 
-When an execution times out or fails, `programmatic_tool_call` returns the
-output printed before the stop and, on timeout, names the tool call that
-was in flight. A tool call abandoned by a timeout may still finish in the
+On timeout or failure, `programmatic_tool_call` returns whatever was
+printed before it stopped. A timeout message also names the tool call that
+was in flight. A tool call abandoned by a timeout can still finish in the
 main process and have side effects.
 
 ## Configuration
@@ -152,5 +152,5 @@ pip install toolregistry[ptc]
 
 - **Call tools not registered in the registry** — only namespace-injected tools are available
 - **Persist state between executions** — each `execute()` runs in a fresh subprocess
-- **Access files or network directly** — the validator rejects common attempts, but it is not a security boundary; use a registered tool and do not run untrusted code without an external sandbox
+- **Access files or network directly** — the validator rejects common attempts, but a program can get around it. Use a registered tool for I/O, and run untrusted code only inside an external sandbox.
 - **Import arbitrary Python packages** — only [safe computation modules](https://github.com/Oaklight/codecell#validators) are allowed
