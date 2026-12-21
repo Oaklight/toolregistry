@@ -31,10 +31,11 @@ registry.ptc.enable()
 
 **工作原理：**
 
-1. LLM 生成的代码在**隔离子进程**中运行（通过 `codecell.IpcSubprocessRuntime`）
+1. LLM 生成的代码在**隔离子进程**中运行（通过 `codecell.IpcSubprocessRuntime`；由 supervisor 持有协议通道，用户代码在 executor 进程中运行）
 2. 代码中的工具调用通过双向 IPC 转发回**主进程**
-3. 工具执行通过 `registry.invoke()` —— 权限和日志均被强制执行
-4. 只有 `print()` 输出返回给 LLM
+3. 工具执行通过 `registry._invoke_raw()` —— 与 `registry.invoke()` 相同的访问控制（启用状态、权限）和日志
+4. 失败的工具调用抛出 `codecell.ToolError`（`RuntimeError` 的子类）；只有 `print()` 输出返回给 LLM，超时或失败前已打印的输出也会返回
+5. `registry.ptc.enable(tool_timeout=..., max_tool_calls=...)` 传递 codecell 的单次调用限制，超时会指出当时正在调用的工具
 
 **调用追踪：** 每次 `execute()` 调用生成一个 `tr_ptc_` 调用 ID。该执行中的所有工具调用共享同一个 ID：
 
