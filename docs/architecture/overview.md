@@ -71,7 +71,7 @@ toolregistry/
 │   ├── registration.py     #   register() / register_async() unified entry point
 │   ├── namespace.py        #   namespace management, merge/spinoff
 │   ├── permissions.py      #   permission policy integration
-│   ├── admin.py            #   admin panel lifecycle
+│   ├── admin.py            #   deprecated lazy shim for toolregistry-server
 │   ├── enable_disable.py   #   tool availability control
 │   ├── logging.py          #   execution logging
 │   └── callbacks.py        #   change event callbacks
@@ -101,12 +101,6 @@ toolregistry/
 │   ├── anthropic/          #   Anthropic format
 │   └── gemini/             #   Google Gemini format
 │
-├── admin/                  # Web-based admin panel
-│   ├── server.py           #   AdminServer (stdlib HTTP)
-│   ├── handlers.py         #   REST API request handlers
-│   ├── execution_log.py    #   ExecutionLog & ExecutionLogEntry
-│   └── auth.py             #   Token-based authentication
-│
 ├── config/                 # Configuration file loading
 ├── hub/                    # ToolRegistry Hub integration
 └── _vendor/                # Vendored zero-dep utilities
@@ -128,7 +122,7 @@ toolregistry/
 | `PermissionsMixin` | Permission policy attachment and enforcement |
 | `EnableDisableMixin` | Enable / disable individual tools at runtime |
 | `ExecutionLoggingMixin` | Execution log integration |
-| `AdminMixin` | Admin panel lifecycle (`start_admin()` / `stop_admin()`) |
+| `AdminMixin` | Deprecated lazy shim for the admin panel in `toolregistry-server` |
 | `ChangeCallbackMixin` | `on_change()` callbacks for tool registration/removal events |
 
 This composition pattern keeps each concern isolated and testable while presenting a unified API through the `ToolRegistry` class.
@@ -333,12 +327,7 @@ When a tool result contains content blocks, ToolRegistry automatically expands t
 
 ### Admin Panel
 
-A built-in web UI and REST API for inspecting registry state at runtime:
-
-- View all registered tools, their schemas, metadata, and namespaces
-- Browse execution logs with timing, arguments, and results
-- Token-based authentication for production use
-- Starts on a local HTTP port via `registry.start_admin()`
+The admin panel moved to [toolregistry-server](https://github.com/Oaklight/toolregistry-server). `registry.enable_admin()` forwards to it when the package is installed.
 
 ### Execution Logging
 
@@ -352,4 +341,4 @@ Every tool call executed through the registry is recorded in an `ExecutionLog` w
 
 Register callbacks via `registry.on_change()` to react to tool lifecycle events (registration, removal, enable/disable). Useful for dynamic UIs, logging, or triggering schema regeneration.
 
-See the [Admin Panel](../admin/index.md) section for full documentation.
+The admin panel moved to [toolregistry-server](https://github.com/Oaklight/toolregistry-server).

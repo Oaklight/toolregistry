@@ -179,5 +179,5 @@ New code should import from `toolregistry.netpolicy`.
 
 - [Migrating to 0.20](../../guides/migrating-to-0.20.md) — the opt-ins that
   restore the old behaviour
-- [Admin Panel: Security](../../admin/security.md) — the admin panel's own
-  switch and throttling
+- The admin panel (including its security switch and throttling) moved to
+  [toolregistry-server](https://github.com/Oaklight/toolregistry-server)

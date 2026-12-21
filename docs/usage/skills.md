@@ -191,4 +191,4 @@ The admin panel adds a **Skills** tab and three read-only endpoints:
 
 - [ToolRegistry API](../api/core/toolregistry.md) — method reference
 - [Declarative Configuration](configuration.md) — full config file format
-- [Admin Panel](../admin/index.md) — panel overview
+- [Admin Panel](https://github.com/Oaklight/toolregistry-server) — moved to toolregistry-server
