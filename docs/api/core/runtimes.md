@@ -34,10 +34,11 @@ registry.ptc.enable()
 
 **How it works:**
 
-1. LLM-generated code runs in an **isolated subprocess** via `codecell.IpcSubprocessRuntime`
+1. LLM-generated code runs in an **isolated subprocess** via `codecell.IpcSubprocessRuntime` (a supervisor owns the protocol channel and runs the user code in an executor process)
 2. Tool calls in the code are forwarded back to the **main process** via bidirectional IPC
-3. Tool execution goes through `registry.invoke()` — permissions and logging are enforced
-4. Only `print()` output is returned to the LLM
+3. Tool execution goes through `registry._invoke_raw()` — the same access control (enable state, permissions) and logging as `registry.invoke()`
+4. A failed call raises `codecell.ToolError` (a `RuntimeError` subclass); only `print()` output is returned to the LLM, plus output printed before a timeout or failure
+5. `registry.ptc.enable(tool_timeout=..., max_tool_calls=...)` passes the codecell per-call limits, and a timeout names the tool call that was in flight
 
 **Invocation tracking:** Each `execute()` call generates a `tr_ptc_` invocation ID. All tool calls within that execution share the same ID in the execution log:
 

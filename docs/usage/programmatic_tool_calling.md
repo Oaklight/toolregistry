@@ -34,9 +34,9 @@ LLM: tool_use("programmatic_tool_call", {code: "..."})
 **Key points:**
 
 - Code runs in an **isolated subprocess** — crashes don't affect the main process
-- Tool calls go through `registry.invoke()` — **permissions and logging are enforced**
+- Tool calls go through `registry._invoke_raw()` — **permissions, enable state, and logging are enforced**, the same as `registry.invoke()`
 - Only `print()` output is returned to the LLM — intermediate results stay in variables
-- AST validation blocks dangerous code (file I/O, network, unsafe imports)
+- An **advisory AST validator** rejects common dangerous constructs (file I/O, unsafe imports) before execution; it is a filter, not a security boundary
 
 ## Example: multi-tool orchestration
 
@@ -71,7 +71,7 @@ execute_tool_calls() → ThreadBackend (main process)
 ```
 
 - **Outer layer (ThreadBackend)**: PTC always runs in the main process thread, never in `ProcessPoolBackend`. This ensures `registry.invoke()` callbacks operate on the real registry — not a pickled copy. The `force_thread` metadata flag enforces this automatically.
-- **Inner layer (IpcSubprocessRuntime)**: LLM-generated code runs in an isolated subprocess. Crashes, OOM, and infinite loops are contained. Tool calls are forwarded back to the main process via bidirectional IPC.
+- **Inner layer (IpcSubprocessRuntime)**: LLM-generated code runs in an isolated executor process managed by a supervisor that owns the protocol channel to the main process. Crashes and runaway code are contained in that process tree; memory limits are not enforced yet (see [codecell#30](https://github.com/Oaklight/codecell/issues/30)). Tool calls are forwarded back to the main process via bidirectional IPC.
 
 This means crash isolation comes from `IpcSubprocessRuntime`, not from the executor backend.
 
@@ -79,9 +79,9 @@ This means crash isolation comes from `IpcSubprocessRuntime`, not from the execu
 
 | Layer | Protection |
 |-------|-----------|
-| **AST validation** | Blocks `import os`, `open()`, `eval()`, `subprocess`, network access, etc. |
-| **Subprocess isolation** | Code runs in a fresh process — segfaults, OOM, infinite loops are contained |
-| **Permission enforcement** | Tool calls go through `registry.invoke()` with full permission checks |
+| **Advisory AST validation** | Rejects `import os`, `open()`, `eval()`, `subprocess`, network access, etc. before execution. It is a filter, not a security boundary: a determined program can bypass it (see codecell's `THREAT_MODEL.md`). |
+| **Subprocess isolation** | Code runs in a separate executor process tree owned by a supervisor — crashes and runaway loops are contained; CPU and memory limits (rlimits) are not enforced yet |
+| **Permission enforcement** | Tool calls go through `registry._invoke_raw()` with the same permission checks and logging as `registry.invoke()` |
 | **Namespace restriction** | Only registered tools are available — no access to registry internals |
 
 ## Invocation tracking
@@ -104,11 +104,37 @@ log = registry.get_execution_log()
 entries = log.get_entries(invocation_id=inv_id)
 ```
 
+## Errors, limits and timeouts
+
+Inside PTC code a failed tool call raises `ToolError`, a `RuntimeError`
+subclass with `.tool`, `.error_type` and `.message`. Catch `RuntimeError`
+to recover and keep going:
+
+```python
+try:
+    data = search(query="...")
+except RuntimeError as exc:
+    print("search failed:", exc)
+```
+
+When an execution times out or fails, `programmatic_tool_call` returns the
+output printed before the stop and, on timeout, names the tool call that
+was in flight. A tool call abandoned by a timeout may still finish in the
+main process and have side effects.
+
 ## Configuration
 
 ```python
-# Custom timeout (default: 30 seconds)
+# Overall timeout (default: 30 seconds), including time spent in tool calls
 registry.ptc.enable(timeout=60)
+
+# Per-tool timeout: a slow call raises ToolError with
+# error_type == "ToolTimeout" and the code continues
+registry.ptc.enable(tool_timeout=10)
+
+# Cap tool calls answered in one execution (extra calls raise ToolError
+# with error_type == "ToolCallLimit")
+registry.ptc.enable(max_tool_calls=20)
 
 # Disable when not needed
 registry.ptc.disable()
@@ -126,5 +152,5 @@ pip install toolregistry[ptc]
 
 - **Call tools not registered in the registry** — only namespace-injected tools are available
 - **Persist state between executions** — each `execute()` runs in a fresh subprocess
-- **Access files or network directly** — all I/O must go through registered tools
+- **Access files or network directly** — the validator rejects common attempts, but it is not a security boundary; use a registered tool and do not run untrusted code without an external sandbox
 - **Import arbitrary Python packages** — only [safe computation modules](https://github.com/Oaklight/codecell#validators) are allowed
