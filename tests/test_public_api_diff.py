@@ -481,3 +481,20 @@ def test_script_runs_end_to_end_and_exits_nonzero_on_a_break(tmp_path):
         str(allowlist),
     ]
     assert api.main(argv) == 1
+
+
+def test_admin_dependencies_are_public():
+    """The names the server's admin panel imports resolve from public paths."""
+    import toolregistry
+    from toolregistry.integrations import openapi
+
+    assert "AsyncRuntime" in toolregistry.__all__
+    assert "qualified_tool_name" in toolregistry.__all__
+    assert "operation_id" in openapi.__all__
+    assert toolregistry.qualified_tool_name("add", "calc", "-") == "calc-add"
+    assert openapi.operation_id({"operationId": "getX"}, "/x", "get") == "getX"
+    assert openapi.operation_id({}, "/a/b", "get") == "get__a_b"
+    # The private spelling keeps working for callers that imported it.
+    from toolregistry.integrations.openapi.integration import _operation_id
+
+    assert _operation_id is openapi.operation_id

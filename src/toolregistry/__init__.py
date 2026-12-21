@@ -1,3 +1,5 @@
+from ._async_runtime import AsyncRuntime
+from ._names import qualified_tool_name
 from .admin import (
     ADMIN_EXTENSION_API,
     AdminContext,
@@ -75,6 +77,7 @@ __all__ = [
     "AdminInfo",
     "AdminServer",
     "AsyncPermissionHandler",
+    "AsyncRuntime",
     "ChangeCallback",
     "ChangeEvent",
     "RefreshResult",
@@ -118,6 +121,7 @@ __all__ = [
     "SkillStore",
     "SkillToolMode",
     "VALIDATION_ERRORS",
+    "qualified_tool_name",
     "ValidationError",
     "default_skill_roots",
 ]

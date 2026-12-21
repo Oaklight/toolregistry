@@ -22,7 +22,7 @@ from ...utils import (
 from .utils import first_server_url, redact_url_userinfo
 
 
-def _operation_id(spec: dict[str, Any], path: str, method: str) -> str:
+def operation_id(spec: dict[str, Any], path: str, method: str) -> str:
     """Return the OpenAPI operation identifier for a path/method pair.
 
     Args:
@@ -34,6 +34,10 @@ def _operation_id(spec: dict[str, Any], path: str, method: str) -> str:
         The ``operationId`` if present, otherwise a synthesized name.
     """
     return spec.get("operationId", f"{method}_{path.replace('/', '_')}")
+
+
+# Kept for callers that imported the private spelling.
+_operation_id = operation_id
 
 
 def _validate_operation_path(path: str) -> str:
@@ -260,8 +264,8 @@ class OpenAPITool(Tool):
             OpenAPITool: An instance of OpenAPITool configured for the specified operation.
         """
         path = _validate_operation_path(path)
-        operation_id = _operation_id(spec, path, method)
-        func_name = normalize_tool_name(operation_id)
+        raw_operation_id = operation_id(spec, path, method)
+        func_name = normalize_tool_name(raw_operation_id)
 
         description = spec.get("description", spec.get("summary", ""))
 
@@ -454,7 +458,7 @@ class OpenAPIIntegration:
                     # An excluded operation must not pay construction cost or
                     # be able to abort the whole source (e.g. a malformed
                     # parameter that would raise during schema extraction).
-                    raw_name = _operation_id(spec, path, method)
+                    raw_name = operation_id(spec, path, method)
                     candidate_name = qualified_tool_name(raw_name, resolved_ns, sep)
                     if not self._filter.accepts(raw_name, candidate_name):
                         continue
@@ -597,7 +601,7 @@ class OpenAPIIntegration:
             for method, spec in methods.items():
                 if method.lower() not in ["get", "post", "put", "delete"]:
                     continue
-                raw_name = _operation_id(spec, path, method)
+                raw_name = operation_id(spec, path, method)
                 candidate_name = qualified_tool_name(raw_name, self._resolved_ns, sep)
                 if not self._filter.accepts(raw_name, candidate_name):
                     continue
