@@ -21,23 +21,23 @@ if TYPE_CHECKING:
 PTC_TOOL_NAME = "programmatic_tool_call"
 
 PTC_TOOL_DESCRIPTION = (
-    "Write Python code to orchestrate multiple tool calls in a single block. "
-    "Registered tools are available as callable functions that take keyword "
-    "arguments only (e.g. ``result = search(query='...')``). "
-    "A tool name that is not a valid Python identifier is exposed with every "
-    "other character replaced by an underscore: ``fs/file_search-grep`` is "
+    "Run Python code that calls registered tools. "
+    "Each tool is a function that takes keyword arguments only, for example "
+    "``result = search(query='...')``. "
+    "A tool name that is not a Python identifier has every other character "
+    "replaced by an underscore: ``fs/file_search-grep`` becomes "
     "``fs_file_search_grep``. "
-    "A call returns the tool's result as a Python value; a failed call raises "
-    "``ToolError``, a ``RuntimeError`` subclass with ``.tool``, "
-    "``.error_type`` and ``.message``, so wrap calls in try/except to "
-    "continue. "
-    "Only print() output is returned to you, so print what you need; a "
-    "timeout also returns what was printed and names the tool call that was "
-    "in flight. "
+    "A call returns the tool's result as a Python value. "
+    "On failure it raises ``ToolError``, a ``RuntimeError`` subclass with "
+    "``.tool``, ``.error_type`` and ``.message``. "
+    "Use try/except to handle failures and keep running. "
+    "Return output with print(); only printed output is returned to you. "
+    "On timeout, output printed so far is returned and the message names "
+    "the tool call that was in flight. "
     "State does not persist between calls. "
-    "This is NOT a general Python runtime — file I/O, network access and "
-    "unsafe imports are rejected by an advisory AST validator, not a "
-    "security boundary; use a registered tool for those."
+    "The runtime is not a sandbox: file I/O, network access and unsafe "
+    "imports are rejected by an advisory AST validator that can be "
+    "bypassed. Use a registered tool for those tasks."
 )
 
 
@@ -51,7 +51,7 @@ class PtcController:
     The controller delegates code execution to a ``codecell``
     runtime (default: ``IpcSubprocessRuntime``).  Tool calls inside
     the executed code go through ``registry._invoke_raw()``, which
-    applies the same access control (enable state, permissions) and
+    applies the same access checks (enable state, permissions) and
     logging as ``registry.invoke()``.
 
     Args:

@@ -98,15 +98,16 @@ class PtcTool:
     execution.
 
     Safety model:
-        - **Subprocess isolation** — crashes and runaway code run in a
-          separate process tree; memory limits are not enforced yet
-        - **Advisory AST validation** — rejects common dangerous
-          constructs before execution; it is a filter, not a security
-          boundary (see codecell's ``THREAT_MODEL.md``)
-        - **IPC tool calling** — tools run in the main process through
-          ``registry._invoke_raw()``, with the same access control
-          (enable state, permissions) and logging as ``registry.invoke()``
-        - **No cloudpickle** — tools never cross the process boundary
+        - **Subprocess isolation**: crashes and runaway code run in a
+          separate process tree. Memory limits are not enforced yet.
+        - **Advisory AST validation**: rejects common dangerous
+          constructs before execution, but a program can get around it
+          (see codecell's ``THREAT_MODEL.md``).
+        - **IPC tool calling**: tools run in the main process through
+          ``registry._invoke_raw()``, which applies the same access
+          checks (enable state, permissions) and logging as
+          ``registry.invoke()``.
+        - **No cloudpickle**: tools never cross the process boundary.
 
     Args:
         registry: The tool registry to pull enabled tools from.
@@ -208,7 +209,7 @@ class PtcTool:
         Tools registered in the registry are available as callable
         functions — the LLM can call them directly in the code.
         Tool execution happens in the main process via
-        ``registry._invoke_raw()`` with the same access control and
+        ``registry._invoke_raw()`` with the same access checks and
         logging as ``registry.invoke()``.
 
         Use ``print()`` to produce output; only stdout is captured
