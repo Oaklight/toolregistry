@@ -1,5 +1,10 @@
 from ...utils import HttpClientConfig, HttpxClientConfig
-from .integration import OpenAPIIntegration, OpenAPITool, OpenAPIToolWrapper
+from .integration import (
+    OpenAPIIntegration,
+    OpenAPITool,
+    OpenAPIToolWrapper,
+    operation_id,
+)
 from .utils import (
     DEFAULT_MAX_SPEC_BYTES,
     DEFAULT_MAX_SPEC_DEPTH,
@@ -15,6 +20,7 @@ __all__ = [
     "OpenAPIIntegration",
     "OpenAPITool",
     "OpenAPIToolWrapper",
+    "operation_id",
     # Helpers and utilities for OpenAPI integration.
     "HttpClientConfig",
     "HttpxClientConfig",  # deprecated alias
