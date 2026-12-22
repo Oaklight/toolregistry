@@ -137,7 +137,14 @@ class PtcController:
             # Must run in the main process: its IPC tool callbacks go
             # through registry.invoke()/_invoke_raw, and it holds a live
             # registry reference that cannot cross a process boundary.
-            metadata=ToolMetadata(defer=False, natural_backend="inline"),
+            # codecell 0.4 refuses concurrent executions beyond its process
+            # admission limit instead of queueing them, so keep a batch of
+            # PTC calls sequential rather than turning extra calls into errors.
+            metadata=ToolMetadata(
+                defer=False,
+                natural_backend="inline",
+                is_concurrency_safe=False,
+            ),
         )
         self._registry.register(code_tool)
 
