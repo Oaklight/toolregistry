@@ -1,0 +1,870 @@
+"""Single-tool invocation execution mixin for ToolRegistry."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+import traceback as tb_module
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
+
+from ..events import ChangeEvent, ChangeEventType
+from ..llm.content_blocks import is_content_block_list
+from ..llm.tool_calls import ErrorResult, ToolCallResult
+from ..llm.truncation import (
+    CHARS_PER_TOKEN,
+    CONTENT_BLOCK_MARKER_RESERVE,
+    truncate_result,
+    truncation_notice,
+)
+from ..permissions import PermissionResult
+from ..utils import encode_tool_result
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ..executor import ExecutionBackend
+    from ..llm.truncation import ResultScope, ResultStore
+    from ..tool import Tool
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _ToolError:
+    """Internal sentinel for structured error propagation.
+
+    Used by ``_collect_handle_result`` and ``_submit_tool_call`` to carry
+    exception metadata through the execution pipeline without relying on
+    string-prefix detection.
+    """
+
+    message: str
+    exception_type: str | None = None
+    traceback_str: str | None = None
+    is_timeout: bool = False
+
+    def format(self) -> str:
+        """Return the ``"ExceptionType: message"`` string (or bare message)."""
+        prefix = f"{self.exception_type}: " if self.exception_type else ""
+        return f"{prefix}{self.message}"
+
+    def to_error_result(self, tool_call: Any) -> ErrorResult:
+        """Convert to a public ErrorResult."""
+        return ErrorResult(
+            id=tool_call.id,
+            name=tool_call.name,
+            message=self.format(),
+        )
+
+
+class ExecutionMixin:
+    """Mixin providing single-tool invocation and result finalization."""
+
+    if TYPE_CHECKING:
+        _thread_backend: ExecutionBackend
+        _process_backend: ExecutionBackend
+        _inline_backend: ExecutionBackend
+        _builtin_read_result_tool: Tool | None
+        _result_store: ResultStore | None
+        _persist_large_results: bool
+        _default_max_result_size: int | None
+        _default_max_result_tokens: int | None
+        _tools: dict[str, Tool]
+
+        def get_tool(self, tool_name: str) -> Tool | None: ...
+
+        def is_enabled(self, tool_name: str) -> bool: ...
+
+        def get_disable_reason(self, tool_name: str) -> str | None: ...
+
+        def _resolve_permission(
+            self, tool: Tool, parameters: dict[str, Any]
+        ) -> PermissionResult: ...
+
+        async def _aresolve_permission(
+            self, tool: Tool, parameters: dict[str, Any]
+        ) -> PermissionResult: ...
+
+        def _log_entry(
+            self,
+            tool_name: str,
+            status: Any,
+            duration_ms: float,
+            arguments: dict,
+            *,
+            result: str | None = None,
+            error: str | None = None,
+            exception_type: str | None = None,
+            traceback: str | None = None,
+            invocation_id: str | None = None,
+            warnings: tuple[str, ...] = (),
+        ) -> None: ...
+
+        def _collect_handle_result(
+            self, handle: Any, tool_name: str
+        ) -> str | list | _ToolError: ...
+
+        def _current_result_scope(self) -> ResultScope | None: ...
+
+        def _builtin_read_result_submission(
+            self, tool_obj: Tool
+        ) -> tuple[Any, Callable[..., Any]]: ...
+
+        def _emit_change(self, event: ChangeEvent) -> None: ...
+
+    # ============== Execution helpers (shared by invoke + execute_tool_calls) ==
+
+    @staticmethod
+    def _clean_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Drop the synthetic ``toolcall_reason`` key before execution."""
+        return {k: v for k, v in kwargs.items() if k != "toolcall_reason"}
+
+    def _backend_for(self, name: str) -> ExecutionBackend:
+        """Map a backend name to its backend instance."""
+        if name == "thread":
+            return self._thread_backend
+        if name == "process":
+            return self._process_backend
+        return self._inline_backend
+
+    def _resolve_backend(
+        self,
+        tool: Tool | None,
+        execution_mode: str | None = None,
+        default: str = "inline",
+        async_caller: bool = False,
+    ) -> ExecutionBackend:
+        """Resolve the execution backend for a single tool.
+
+        This is the seam that decouples the calling interface from the
+        execution backend.  Resolution order:
+
+        1. Explicit caller ``execution_mode`` (``"thread"``/``"process"``).
+        2. The tool's ``metadata.natural_backend`` hint.
+        3. The *default* backend for the calling context.
+
+        When ``async_caller`` is ``False`` (the sync path), an inline
+        resolution is promoted to **thread** so that
+        ``Future.result(timeout)`` gives a real deadline.  Async callers
+        keep inline because they need the coroutine on their own loop.
+
+        Future isolation backends (e.g. a sandbox) plug in here without
+        touching ``invoke``/``ainvoke``.
+
+        Args:
+            tool: The :class:`Tool` to execute.
+            execution_mode: Optional caller override.
+            default: Backend name to use when neither an explicit mode nor
+                a ``natural_backend`` hint applies.
+            async_caller: ``True`` when called from an async entry point
+                (``ainvoke``/``aexecute_tool_calls``).
+
+        Returns:
+            An execution backend instance.
+        """
+        metadata = getattr(tool, "metadata", None)
+        natural = getattr(metadata, "natural_backend", None) if metadata else None
+
+        # Inline tools (MCP, OpenAPI) cannot run in a process pool — the
+        # live connection state serializes via cloudpickle but the worker
+        # process has no connection, causing a hang.  Block process even
+        # if the caller explicitly requested it.
+        if natural == "inline" and execution_mode == "process":
+            execution_mode = "thread"
+
+        if execution_mode in ("thread", "process"):
+            return self._backend_for(execution_mode)
+
+        if natural in ("inline", "thread", "process"):
+            resolved = self._backend_for(natural)
+        else:
+            resolved = self._backend_for(default)
+
+        # Sync callers cannot interrupt a blocking inline callable, so
+        # promote to thread where Future.result(timeout) works.
+        if not async_caller and resolved is self._inline_backend:
+            return self._thread_backend
+        return resolved
+
+    def _check_tool_access(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        invocation_id: str | None = None,
+    ) -> Tool:
+        """Check that a tool exists, is enabled, and passes permission.
+
+        This is the single callsite for access control — both
+        :meth:`invoke` and :meth:`execute_tool_calls` use it.
+
+        Args:
+            tool_name: Name of the registered tool.
+            kwargs: Arguments (used for permission evaluation).
+            invocation_id: Invocation ID for log entries.
+
+        Returns:
+            The :class:`Tool` object if access is granted.
+
+        Raises:
+            KeyError: If the tool is not registered.
+            RuntimeError: If the tool is disabled.
+            PermissionError: If denied by permission policy.
+        """
+        from ..execution_log import ExecutionStatus
+
+        tool_obj = self.get_tool(tool_name)
+        if tool_obj is None:
+            raise KeyError(f"Tool '{tool_name}' is not registered")
+
+        if not self.is_enabled(tool_name):
+            reason = self.get_disable_reason(tool_name) or "Tool is disabled"
+            self._log_entry(
+                tool_name,
+                ExecutionStatus.DISABLED,
+                0.0,
+                kwargs,
+                error=reason,
+                invocation_id=invocation_id,
+            )
+            raise RuntimeError(f"Tool '{tool_name}' is disabled: {reason}")
+
+        decision = self._resolve_permission(tool_obj, kwargs)
+        if decision == PermissionResult.DENY:
+            self._log_entry(
+                tool_name,
+                ExecutionStatus.ERROR,
+                0.0,
+                kwargs,
+                error="Denied by permission policy",
+                invocation_id=invocation_id,
+            )
+            raise PermissionError(f"Tool '{tool_name}' denied by permission policy")
+
+        return tool_obj
+
+    def _log_tool_result(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        *,
+        result: Any = None,
+        error: _ToolError | Exception | None = None,
+        duration_ms: float = 0.0,
+        invocation_id: str | None = None,
+        warnings: tuple[str, ...] = (),
+    ) -> None:
+        """Log a tool execution result and emit error events.
+
+        This is the single callsite for result logging — both
+        :meth:`invoke` and :meth:`execute_tool_calls` use it.
+
+        Args:
+            tool_name: Name of the executed tool.
+            kwargs: Arguments passed to the tool.
+            result: Return value on success.
+            error: A :class:`_ToolError` or :class:`Exception` on failure.
+            duration_ms: Execution duration in milliseconds.
+            invocation_id: Invocation ID for log grouping.
+            warnings: Warning messages captured during execution.
+        """
+        from ..execution_log import ExecutionStatus
+
+        if error is not None:
+            if isinstance(error, _ToolError):
+                status = (
+                    ExecutionStatus.TIMEOUT
+                    if error.is_timeout
+                    else ExecutionStatus.ERROR
+                )
+                self._log_entry(
+                    tool_name,
+                    status,
+                    duration_ms,
+                    kwargs,
+                    error=error.message,
+                    exception_type=error.exception_type,
+                    traceback=error.traceback_str,
+                    invocation_id=invocation_id,
+                    warnings=warnings,
+                )
+            else:
+                self._log_entry(
+                    tool_name,
+                    ExecutionStatus.ERROR,
+                    duration_ms,
+                    kwargs,
+                    error=str(error),
+                    exception_type=type(error).__qualname__,
+                    traceback=tb_module.format_exc(),
+                    invocation_id=invocation_id,
+                    warnings=warnings,
+                )
+            exc_type = (
+                error.exception_type
+                if isinstance(error, _ToolError)
+                else type(error).__qualname__
+            )
+            self._emit_change(
+                ChangeEvent(
+                    event_type=ChangeEventType.TOOL_ERROR,
+                    tool_name=tool_name,
+                    reason=str(error),
+                    metadata={
+                        "exception_type": exc_type,
+                        "arguments": kwargs,
+                    },
+                )
+            )
+        else:
+            self._log_entry(
+                tool_name,
+                ExecutionStatus.SUCCESS,
+                duration_ms,
+                kwargs,
+                result=str(result) if result is not None else None,
+                invocation_id=invocation_id,
+                warnings=warnings,
+            )
+
+    # ============== Execution ==============
+    def _prepare_call(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        invocation_id: str | None,
+    ) -> Any | _ToolError:
+        """Run access control for a single call.
+
+        Returns the :class:`Tool` when access is granted, or a
+        :class:`_ToolError` when the tool is missing, disabled, or denied
+        — so callers can produce an ``ErrorResult`` instead of raising.
+        """
+        try:
+            return self._check_tool_access(tool_name, kwargs, invocation_id)
+        except (KeyError, RuntimeError, PermissionError) as exc:
+            return _ToolError(
+                message=str(exc),
+                exception_type=type(exc).__qualname__,
+            )
+
+    def _invoke_raw(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        *,
+        invocation_id: str | None = None,
+        execution_mode: Literal["thread", "process"] | None = None,
+    ) -> Any:
+        """Execute a single tool and return the **raw** result.
+
+        Internal variant of :meth:`invoke` that runs the same pipeline
+        (permission check, backend seam, logging) but returns the tool's
+        raw Python value and **raises** on failure — instead of wrapping
+        into a ``Result``.
+
+        Used by PTC, whose LLM-authored code composes tool outputs
+        naturally (e.g. ``s = add(a=1, b=2) + tax``) and therefore needs
+        real Python values, not finalized strings.
+
+        Raises:
+            KeyError / RuntimeError / PermissionError: On access failure.
+            Exception: Any exception raised by the tool itself.
+        """
+        from ..utils import generate_invocation_id
+
+        if invocation_id is None:
+            invocation_id = generate_invocation_id("sig")
+
+        # Access control raises here (raw path), matching legacy invoke().
+        tool_obj = self._check_tool_access(tool_name, kwargs, invocation_id)
+        if tool_obj is self._builtin_read_result_tool:
+            backend, submit_fn = self._builtin_read_result_submission(tool_obj)
+        else:
+            backend = self._resolve_backend(tool_obj, execution_mode)
+            submit_fn = lambda **kw: tool_obj.run(kw)  # noqa: E731
+        clean_kwargs = self._clean_kwargs(kwargs)
+        per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
+
+        from ..execution_log import warning_collector
+
+        start = time.perf_counter()
+        with warning_collector("toolregistry") as wc:
+            try:
+                handle = backend.submit(
+                    submit_fn,
+                    clean_kwargs,
+                    execution_id=invocation_id,
+                    timeout=per_call_timeout,
+                )
+                result = handle.result()
+            except Exception as exc:
+                captured = tuple(wc.messages)
+                duration_ms = (time.perf_counter() - start) * 1000
+                self._log_tool_result(
+                    tool_name,
+                    kwargs,
+                    error=exc,
+                    duration_ms=duration_ms,
+                    invocation_id=invocation_id,
+                    warnings=captured,
+                )
+                raise
+        captured = tuple(wc.messages)
+        duration_ms = (time.perf_counter() - start) * 1000
+        self._log_tool_result(
+            tool_name,
+            kwargs,
+            result=result,
+            duration_ms=duration_ms,
+            invocation_id=invocation_id,
+            warnings=captured,
+        )
+        return result
+
+    def invoke(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        *,
+        invocation_id: str | None = None,
+        execution_mode: Literal["thread", "process"] | None = None,
+    ) -> ToolCallResult | ErrorResult:
+        """Execute a single tool and return a structured result.
+
+        Canonical single-tool entry point.  Runs the full pipeline
+        (permissions, execution via the resolved backend, logging) and
+        returns a :class:`ToolCallResult` on success or an
+        :class:`ErrorResult` on any failure — including access-control
+        failures (missing/disabled/denied).  **Never raises** for those
+        conditions, mirroring :meth:`execute_tool_calls`.
+
+        Args:
+            tool_name: Name of the registered tool.
+            kwargs: Keyword arguments to pass to the tool.
+            invocation_id: Optional ID to group related calls.  If
+                ``None``, a ``tr_sig_`` ID is auto-generated and used as
+                the result ``id``.
+            execution_mode: Optional backend override
+                (``"thread"``/``"process"``).  Defaults to the tool's
+                natural backend (inline for most single calls).
+
+        Returns:
+            ``ToolCallResult`` on success, ``ErrorResult`` on failure.
+        """
+        from ..utils import generate_invocation_id
+
+        if invocation_id is None:
+            invocation_id = generate_invocation_id("sig")
+
+        prepared = self._prepare_call(tool_name, kwargs, invocation_id)
+        if isinstance(prepared, _ToolError):
+            return ErrorResult(
+                id=invocation_id,
+                name=tool_name,
+                message=prepared.format(),
+            )
+
+        tool_obj = prepared
+        if tool_obj is self._builtin_read_result_tool:
+            backend, submit_fn = self._builtin_read_result_submission(tool_obj)
+        else:
+            backend = self._resolve_backend(tool_obj, execution_mode)
+            # Submit tool_obj.run so the sync path is forced regardless of
+            # any ambient event loop (BaseToolWrapper.__call__ would
+            # auto-select async based on a running loop).
+            submit_fn = lambda **kw: tool_obj.run(kw)  # noqa: E731
+        clean_kwargs = self._clean_kwargs(kwargs)
+        per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
+
+        from ..execution_log import warning_collector
+
+        start = time.perf_counter()
+        # The backend calls fn(**kwargs), so the thunk collects them back
+        # into the dict run() expects.
+        with warning_collector("toolregistry") as wc:
+            handle = backend.submit(
+                submit_fn,
+                clean_kwargs,
+                execution_id=invocation_id,
+                timeout=per_call_timeout,
+            )
+            outcome = self._collect_handle_result(handle, tool_name)
+        captured = tuple(wc.messages)
+        duration_ms = (time.perf_counter() - start) * 1000
+
+        if isinstance(outcome, _ToolError):
+            self._log_tool_result(
+                tool_name,
+                kwargs,
+                error=outcome,
+                duration_ms=duration_ms,
+                invocation_id=invocation_id,
+                warnings=captured,
+            )
+            return ErrorResult(
+                id=invocation_id,
+                name=tool_name,
+                message=outcome.format(),
+            )
+
+        self._log_tool_result(
+            tool_name,
+            kwargs,
+            result=outcome,
+            duration_ms=duration_ms,
+            invocation_id=invocation_id,
+            warnings=captured,
+        )
+        return ToolCallResult(id=invocation_id, name=tool_name, result=outcome)
+
+    async def _acheck_tool_access(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        invocation_id: str | None = None,
+    ) -> Tool:
+        """Async access control using :meth:`_aresolve_permission`.
+
+        Mirrors :meth:`_check_tool_access` but awaits async permission
+        handlers natively instead of bridging through a thread pool.
+
+        Returns the :class:`Tool` on success; raises ``KeyError`` /
+        ``RuntimeError`` / ``PermissionError`` on failure.
+        """
+        from ..execution_log import ExecutionStatus
+
+        tool_obj = self.get_tool(tool_name)
+        if tool_obj is None:
+            raise KeyError(f"Tool '{tool_name}' is not registered")
+
+        if not self.is_enabled(tool_name):
+            reason = self.get_disable_reason(tool_name) or "Tool is disabled"
+            self._log_entry(
+                tool_name,
+                ExecutionStatus.DISABLED,
+                0.0,
+                kwargs,
+                error=reason,
+                invocation_id=invocation_id,
+            )
+            raise RuntimeError(f"Tool '{tool_name}' is disabled: {reason}")
+
+        decision = await self._aresolve_permission(tool_obj, kwargs)
+        if decision == PermissionResult.DENY:
+            self._log_entry(
+                tool_name,
+                ExecutionStatus.ERROR,
+                0.0,
+                kwargs,
+                error="Denied by permission policy",
+                invocation_id=invocation_id,
+            )
+            raise PermissionError(f"Tool '{tool_name}' denied by permission policy")
+
+        return tool_obj
+
+    async def _aprepare_call(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        invocation_id: str | None,
+    ) -> Any | _ToolError:
+        """Async access control returning ``Tool`` or ``_ToolError``."""
+        try:
+            return await self._acheck_tool_access(tool_name, kwargs, invocation_id)
+        except (KeyError, RuntimeError, PermissionError) as exc:
+            return _ToolError(
+                message=str(exc),
+                exception_type=type(exc).__qualname__,
+            )
+
+    async def ainvoke(
+        self,
+        tool_name: str,
+        kwargs: dict[str, Any],
+        *,
+        invocation_id: str | None = None,
+        execution_mode: Literal["thread", "process"] | None = None,
+    ) -> ToolCallResult | ErrorResult:
+        """Async counterpart to :meth:`invoke`.
+
+        For inline-resolved tools (the default, including MCP/OpenAPI),
+        awaits ``tool.arun()`` directly on the caller's loop — the tool's
+        async transport stays on the running loop without blocking it.
+        For thread/process backends, submits and awaits
+        ``handle.result_async()``.
+
+        Returns a :class:`ToolCallResult` on success or an
+        :class:`ErrorResult` on any failure.  **Never raises** for
+        access-control failures.
+
+        Args:
+            tool_name: Name of the registered tool.
+            kwargs: Keyword arguments to pass to the tool.
+            invocation_id: Optional grouping ID; auto-generated
+                (``tr_sig_``) when ``None`` and used as the result ``id``.
+            execution_mode: Optional backend override.
+
+        Returns:
+            ``ToolCallResult`` on success, ``ErrorResult`` on failure.
+        """
+        from ..utils import generate_invocation_id
+
+        if invocation_id is None:
+            invocation_id = generate_invocation_id("sig")
+
+        prepared = await self._aprepare_call(tool_name, kwargs, invocation_id)
+        if isinstance(prepared, _ToolError):
+            return ErrorResult(
+                id=invocation_id,
+                name=tool_name,
+                message=prepared.format(),
+            )
+
+        tool_obj = prepared
+        if tool_obj is self._builtin_read_result_tool:
+            backend, submit_fn = self._builtin_read_result_submission(tool_obj)
+        else:
+            backend = self._resolve_backend(tool_obj, execution_mode, async_caller=True)
+            # Inline backend: pass tool.arun so result_async() can await the
+            # coroutine natively on the caller's loop.  Pool backends: pass
+            # tool.run (sync) for execution in the worker thread/process.
+            if backend is self._inline_backend:
+                submit_fn = lambda **kw: tool_obj.arun(kw)  # noqa: E731
+            else:
+                submit_fn = lambda **kw: tool_obj.run(kw)  # noqa: E731
+        clean_kwargs = self._clean_kwargs(kwargs)
+        per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
+
+        from ..execution_log import warning_collector
+
+        start = time.perf_counter()
+        outcome: Any
+        with warning_collector("toolregistry") as wc:
+            try:
+                handle = backend.submit(
+                    submit_fn,
+                    clean_kwargs,
+                    execution_id=invocation_id,
+                    timeout=per_call_timeout,
+                )
+                raw = await handle.result_async()
+                outcome = self._finalize_result(raw, tool_name)
+            except TimeoutError:
+                outcome = _ToolError(
+                    message=f"Error: Tool '{tool_name}' timed out",
+                    exception_type="TimeoutError",
+                    is_timeout=True,
+                )
+            except Exception as exc:
+                outcome = _ToolError(
+                    message=f"Error executing {tool_name}: {exc!s}",
+                    exception_type=type(exc).__qualname__,
+                    traceback_str=tb_module.format_exc(),
+                )
+        captured = tuple(wc.messages)
+        duration_ms = (time.perf_counter() - start) * 1000
+
+        if isinstance(outcome, _ToolError):
+            self._log_tool_result(
+                tool_name,
+                kwargs,
+                error=outcome,
+                duration_ms=duration_ms,
+                invocation_id=invocation_id,
+                warnings=captured,
+            )
+            return ErrorResult(
+                id=invocation_id,
+                name=tool_name,
+                message=outcome.format(),
+            )
+
+        self._log_tool_result(
+            tool_name,
+            kwargs,
+            result=outcome,
+            duration_ms=duration_ms,
+            invocation_id=invocation_id,
+            warnings=captured,
+        )
+        return ToolCallResult(id=invocation_id, name=tool_name, result=outcome)
+
+    def _finalize_result(self, result: Any, tool_name: str) -> str | list:
+        """Convert a raw tool result to a string or content block list.
+
+        Multimodal results (lists of content blocks with ``"type"`` keys)
+        are preserved as-is so that downstream formatters can handle them
+        per API format.  All other results are serialized to strings.
+
+        Args:
+            result: Raw result from tool execution.
+            tool_name: Name of the tool (used to look up ``max_result_size``).
+
+        Returns:
+            The result as a string (possibly truncated), or a
+            ``list[ContentBlock]`` for multimodal results.
+        """
+        # Preserve multimodal content block lists
+        if is_content_block_list(result):
+            # Truncate only text blocks if a result budget is set
+            max_size = self._result_char_budget(tool_name)
+            if max_size is not None:
+                result = self._truncate_content_blocks(result, max_size, tool_name)
+            return result
+
+        # Serialize to string.  Values with no JSON projection raise a
+        # TypeError naming the tool and the offending type rather than
+        # silently degrading to an unparseable ``repr`` string.
+        result_str = encode_tool_result(result, tool_name=tool_name)
+
+        # Determine effective max size
+        max_size = self._result_char_budget(tool_name)
+
+        if max_size is not None:
+            scope = (
+                self._current_result_scope() if self._persist_large_results else None
+            )
+            tr = truncate_result(
+                result_str,
+                max_size,
+                tool_name=tool_name,
+                persist=self._persist_large_results,
+                store=self._result_store,
+                scope=scope,
+            )
+            if tr.truncated:
+                logger.info(
+                    "truncated result for %s: %d -> %d chars",
+                    tool_name,
+                    tr.original_size,
+                    len(tr.content),
+                )
+            return str(tr)
+        return result_str
+
+    def _result_char_budget(self, tool_name: str) -> int | None:
+        """Return the effective character budget for *tool_name*.
+
+        A tool-level ``max_result_size`` or ``max_result_tokens`` overrides
+        the registry default for that field.  The token limit is converted
+        with :data:`~toolregistry.llm.truncation.CHARS_PER_TOKEN`; when both
+        a character and a token limit apply, the smaller one wins.
+
+        Args:
+            tool_name: Name of the tool being finalized.
+
+        Returns:
+            The character budget, or ``None`` when no limit applies.
+        """
+        # Tool-level limits are keyed by the registered name.  A tool run
+        # under an alias that is not in ``_tools`` uses the registry default.
+        tool_obj = self._tools.get(tool_name)
+        limits: list[int] = []
+
+        max_size = None
+        if tool_obj is not None and tool_obj.metadata.max_result_size is not None:
+            max_size = tool_obj.metadata.max_result_size
+        elif self._default_max_result_size is not None:
+            max_size = self._default_max_result_size
+        if max_size is not None:
+            limits.append(max_size)
+
+        max_tokens = None
+        if tool_obj is not None and tool_obj.metadata.max_result_tokens is not None:
+            max_tokens = tool_obj.metadata.max_result_tokens
+        elif self._default_max_result_tokens is not None:
+            max_tokens = self._default_max_result_tokens
+        if max_tokens is not None:
+            limits.append(max_tokens * CHARS_PER_TOKEN)
+
+        return min(limits) if limits else None
+
+    def _truncate_content_blocks(
+        self, blocks: list, max_size: int, tool_name: str
+    ) -> list:
+        """Truncate text blocks within a content block list.
+
+        Image blocks are left untouched.  Text blocks are truncated
+        proportionally so the total text, including a final notice block,
+        stays within *max_size*.  The notice is a text block of its own so a
+        model can see that content was dropped; when
+        ``persist_large_results`` is on it carries the ``read_result`` handle
+        for the full block list.
+
+        Args:
+            blocks: Content block list.
+            max_size: Maximum total text size in characters.
+            tool_name: Tool name for truncation metadata.
+
+        Returns:
+            The (possibly modified) content block list.
+        """
+        total_text = sum(
+            len(b.get("text", "")) for b in blocks if b.get("type") == "text"
+        )
+        if total_text <= max_size:
+            return blocks
+
+        # The notice is a text block of its own, so its length comes out of
+        # the budget before the remaining text is shared.  A fixed reserve
+        # covers the longest form, which names the persisted result id.
+        content_budget = max(max_size - CONTENT_BLOCK_MARKER_RESERVE, 0)
+        text_lengths = [
+            len(b.get("text", "")) for b in blocks if b.get("type") == "text"
+        ]
+        if content_budget:
+            budgets = [content_budget * length // total_text for length in text_lengths]
+            for index in range(content_budget - sum(budgets)):
+                budgets[index % len(budgets)] += 1
+        else:
+            budgets = [0] * len(text_lengths)
+
+        truncated: list = []
+        kept_chars = 0
+        next_budget = iter(budgets)
+        for block in blocks:
+            if block.get("type") != "text":
+                truncated.append(block)
+                continue
+            text = block.get("text", "")
+            budget = next(next_budget)
+            if len(text) <= budget:
+                kept_chars += len(text)
+                truncated.append(block)
+                continue
+            kept = text[:budget]
+            kept_chars += len(kept)
+            truncated.append({"type": "text", "text": kept})
+
+        result_id = None
+        full_path = None
+        if self._persist_large_results and self._result_store is not None:
+            info = self._result_store.put_result(
+                json.dumps(blocks, ensure_ascii=False, default=str),
+                scope=self._current_result_scope(),
+                tool_name=tool_name,
+                content_type="application/json",
+            )
+            result_id = info.result_id
+            full_path = info.path
+        truncated.append(
+            {
+                "type": "text",
+                "text": truncation_notice(
+                    total_text,
+                    kept_chars,
+                    result_id=result_id,
+                    full_path=full_path,
+                ),
+            }
+        )
+        logger.info(
+            "truncated multimodal result for %s: %d -> %d chars",
+            tool_name,
+            total_text,
+            kept_chars,
+        )
+        return truncated
