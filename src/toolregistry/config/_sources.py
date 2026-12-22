@@ -1,0 +1,509 @@
+"""Source-specific builders for declarative tool configuration."""
+
+from __future__ import annotations
+
+import os
+import warnings
+from typing import Any, cast
+
+from ._types import (
+    AuthConfig,
+    ConfigError,
+    MCPSource,
+    OpenAPISource,
+    PythonSource,
+    SkillSource,
+    ToolSource,
+)
+from ._validation import _bool_or_error, _pattern_tuple, _string_or_error
+
+_TRANSPORT_ALIASES: dict[str, str] = {
+    "http": "streamable-http",
+}
+
+#: Keys accepted by every tool source entry.
+_COMMON_SOURCE_KEYS: frozenset[str] = frozenset(
+    {"type", "namespace", "enabled", "tags"}
+)
+
+#: Keys accepted per source type.  Anything outside these sets is rejected:
+#: a mistyped key used to be dropped silently, so a requested filter or
+#: transport option could be ignored without any signal.
+_SOURCE_KEYS: dict[str, frozenset[str]] = {
+    "python": _COMMON_SOURCE_KEYS | {"class", "module", "kwargs"},
+    "mcp": _COMMON_SOURCE_KEYS
+    | {
+        "transport",
+        "command",
+        "env",
+        "url",
+        "headers",
+        "persistent",
+        "allow_private_hosts",
+        "include",
+        "exclude",
+    },
+    "openapi": _COMMON_SOURCE_KEYS
+    | {"url", "auth", "base_url", "include", "exclude", "allow_private_hosts"},
+}
+
+_KNOWN_AUTH_KEYS: frozenset[str] = frozenset(
+    {"type", "token", "token_env", "header_name"}
+)
+
+
+def _build_skill_sources(data: dict[str, Any]) -> tuple[SkillSource, ...]:
+    """Parse the top-level ``skills`` list.
+
+    A single mapping is accepted as a one-item list, so both::
+
+        skills:
+          paths: [.agents/skills]
+
+        skills:
+          - paths: [.agents/skills]
+
+    are valid.
+    """
+    raw = data.get("skills", [])
+    if raw is None:
+        return ()
+    if isinstance(raw, dict):
+        entries: list[Any] = [raw]
+    elif isinstance(raw, list):
+        entries = raw
+    else:
+        raise ConfigError(
+            f"'skills' must be a list or a mapping, got {type(raw).__name__}."
+        )
+
+    sources: list[SkillSource] = []
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ConfigError(
+                f"Skill entry at index {i} must be a mapping, "
+                f"got {type(entry).__name__}."
+            )
+        sources.append(_build_skill_source(cast(dict[str, Any], entry), i))
+    return tuple(sources)
+
+
+_SKILL_SOURCE_KEYS: frozenset[str] = frozenset(
+    {
+        "path",
+        "paths",
+        "recursive",
+        "override",
+        "include",
+        "exclude",
+        "enabled",
+        "expose",
+        "namespace",
+        "limit",
+    }
+)
+
+
+def _build_skill_source(entry: dict[str, Any], index: int) -> SkillSource:
+    unknown = set(entry) - _SKILL_SOURCE_KEYS
+    if unknown:
+        raise ConfigError(
+            f"Skill entry at index {index} has unknown key(s): "
+            f"{', '.join(sorted(unknown))}."
+        )
+
+    path = entry.get("path")
+    paths = entry.get("paths")
+    if path is not None and paths is not None:
+        raise ConfigError(
+            f"Skill entry at index {index} accepts only one of 'path' or 'paths'."
+        )
+    if path is not None:
+        path_values = _string_or_error(path, f"skills[{index}].path")
+        paths_value: tuple[str, ...] = (path_values,)
+    elif paths is None:
+        paths_value = ()
+    elif isinstance(paths, str):
+        paths_value = (paths,)
+    elif isinstance(paths, list) and all(isinstance(item, str) for item in paths):
+        paths_value = tuple(paths)
+    else:
+        raise ConfigError(
+            f"Skill entry at index {index}: 'paths' must be a string or a list "
+            "of strings."
+        )
+
+    return SkillSource(
+        paths=paths_value,
+        recursive=_bool_or_error(
+            entry.get("recursive", True), f"skills[{index}].recursive"
+        ),
+        override=_bool_or_error(
+            entry.get("override", True), f"skills[{index}].override"
+        ),
+        include=_pattern_tuple(entry.get("include"), f"skills[{index}].include"),
+        exclude=_pattern_tuple(entry.get("exclude"), f"skills[{index}].exclude"),
+        enabled=_bool_or_error(entry.get("enabled", True), f"skills[{index}].enabled"),
+        expose=entry.get("expose", "catalog"),
+        namespace=entry.get("namespace", "skills"),
+        limit=entry.get("limit"),
+    )
+
+
+# --- tool source dispatch ----------------------------------------------------
+
+
+def _validate_source_keys(entry: dict[str, Any], index: int, tool_type: str) -> None:
+    """Reject unrecognised keys on a tool source entry.
+
+    Args:
+        entry: Raw mapping for one tool entry.
+        index: Entry index, for the error message.
+        tool_type: Inferred source type.
+
+    Raises:
+        ConfigError: If the entry contains keys outside the type's schema.
+    """
+    known = _SOURCE_KEYS.get(tool_type)
+    if known is None:
+        # The dispatcher reports unknown types with its own message.
+        return
+    unknown = sorted(set(entry) - known)
+    if unknown:
+        rendered = ", ".join(repr(key) for key in unknown)
+        raise ConfigError(
+            f"Tool entry at index {index} (type={tool_type}): "
+            f"unrecognised key(s): {rendered}. "
+            f"Valid keys: {', '.join(sorted(known))}."
+        )
+
+
+def _parse_name_patterns(
+    entry: dict[str, Any],
+    index: int,
+    tool_type: str,
+) -> tuple[tuple[str, ...] | None, tuple[str, ...] | None]:
+    """Parse ``include`` / ``exclude`` on a source entry.
+
+    Args:
+        entry: Raw mapping for one tool entry.
+        index: Entry index, for error messages.
+        tool_type: Source type, for error messages.
+
+    Returns:
+        ``(include, exclude)``.  ``None`` means the side was not specified;
+        an empty tuple is an explicit empty list and matches nothing.
+
+    Raises:
+        ConfigError: If both sides are set, or a value is not a string or
+            list of strings.
+    """
+    include = (
+        _parse_pattern_list(entry["include"], "include", index, tool_type)
+        if "include" in entry
+        else None
+    )
+    exclude = (
+        _parse_pattern_list(entry["exclude"], "exclude", index, tool_type)
+        if "exclude" in entry
+        else None
+    )
+    if include is not None and exclude is not None:
+        raise ConfigError(
+            f"Tool entry at index {index} (type={tool_type}): "
+            "'include' and 'exclude' are mutually exclusive."
+        )
+    if include == ():
+        # An explicit empty list is valid but almost always a mistake (an
+        # emptied list or a template that rendered empty); it silently
+        # registers nothing.  Warn at load time so it is visible at startup.
+        warnings.warn(
+            f"Tool entry at index {index} (type={tool_type}): "
+            "'include' is an empty list; this source will register no tools.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return include, exclude
+
+
+def _parse_pattern_list(
+    value: Any,
+    key: str,
+    index: int,
+    tool_type: str,
+) -> tuple[str, ...] | None:
+    """Normalise a filter value to a tuple of patterns."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return (value,)
+    if not isinstance(value, list):
+        raise ConfigError(
+            f"Tool entry at index {index} (type={tool_type}): "
+            f"'{key}' must be a string or a list of strings, "
+            f"got {type(value).__name__}."
+        )
+    for i, item in enumerate(value):
+        if not isinstance(item, str):
+            raise ConfigError(
+                f"Tool entry at index {index} (type={tool_type}): "
+                f"'{key}[{i}]' must be a string, got {type(item).__name__}."
+            )
+    return tuple(value)
+
+
+def _build_tool_source(entry: dict[str, Any], index: int) -> ToolSource:
+    tool_type = _infer_type(entry, index)
+    _validate_source_keys(entry, index, tool_type)
+    namespace = entry.get("namespace")
+    enabled = entry.get("enabled", True)
+
+    if tool_type == "python":
+        return _build_python_source(entry, index, namespace, enabled)
+    if tool_type == "mcp":
+        return _build_mcp_source(entry, index, namespace, enabled)
+    if tool_type == "openapi":
+        return _build_openapi_source(entry, index, namespace, enabled)
+    raise ConfigError(f"Tool entry at index {index}: unknown type '{tool_type}'.")
+
+
+def _infer_type(entry: dict[str, Any], index: int) -> str:
+    if "type" in entry:
+        return entry["type"]
+    # Backward compat: class/module keys imply "python"
+    if "class" in entry or "module" in entry:
+        return "python"
+    raise ConfigError(
+        f"Tool entry at index {index}: missing 'type' field "
+        "and cannot infer type from keys."
+    )
+
+
+# --- python source -----------------------------------------------------------
+
+
+def _build_python_source(
+    entry: dict[str, Any],
+    index: int,
+    namespace: str | None,
+    enabled: bool,
+) -> PythonSource:
+    class_val = entry.get("class", "")
+    module_val = entry.get("module", "")
+
+    class_path: str | None = None
+    module_path: str | None = None
+
+    if class_val and module_val:
+        # Legacy: {"module": "pkg", "class": "Cls"} → class_path = "pkg.Cls"
+        if "." not in class_val:
+            class_path = f"{module_val}.{class_val}"
+        else:
+            class_path = class_val
+    elif class_val:
+        class_path = class_val
+    elif module_val:
+        module_path = module_val
+    else:
+        raise ConfigError(
+            f"Tool entry at index {index} (type=python): requires 'class' or 'module'."
+        )
+
+    raw_kwargs = entry.get("kwargs", {})
+    if not isinstance(raw_kwargs, dict):
+        raise ConfigError(
+            f"Tool entry at index {index} (type=python): "
+            f"'kwargs' must be a mapping, got {type(raw_kwargs).__name__}."
+        )
+
+    raw_tags = entry.get("tags", [])
+    if not isinstance(raw_tags, list):
+        raise ConfigError(
+            f"Tool entry at index {index}: 'tags' must be a list, "
+            f"got {type(raw_tags).__name__}."
+        )
+    tags = tuple(str(t) for t in raw_tags)
+
+    return PythonSource(
+        class_path=class_path,
+        module_path=module_path,
+        namespace=namespace,
+        enabled=enabled,
+        kwargs=raw_kwargs,
+        tags=tags,
+    )
+
+
+# --- mcp source --------------------------------------------------------------
+
+
+def _build_mcp_source(
+    entry: dict[str, Any],
+    index: int,
+    namespace: str | None,
+    enabled: bool,
+) -> MCPSource:
+    raw_transport = entry.get("transport", "")
+    transport = _TRANSPORT_ALIASES.get(raw_transport, raw_transport)
+
+    if transport not in ("stdio", "sse", "streamable-http"):
+        raise ConfigError(
+            f"Tool entry at index {index} (type=mcp): "
+            f"transport must be 'stdio', 'sse', 'streamable-http', or 'http', "
+            f"got '{raw_transport}'."
+        )
+
+    raw_tags = entry.get("tags", [])
+    if not isinstance(raw_tags, list):
+        raise ConfigError(
+            f"Tool entry at index {index}: 'tags' must be a list, "
+            f"got {type(raw_tags).__name__}."
+        )
+    tags = tuple(str(t) for t in raw_tags)
+
+    allow_private_hosts = entry.get("allow_private_hosts", False)
+    if not isinstance(allow_private_hosts, bool):
+        raise ConfigError(
+            f"Tool entry at index {index} (type=mcp): "
+            f"'allow_private_hosts' must be a boolean, "
+            f"got {type(allow_private_hosts).__name__}."
+        )
+
+    include, exclude = _parse_name_patterns(entry, index, "mcp")
+
+    if transport == "stdio":
+        command = entry.get("command")
+        if not command:
+            raise ConfigError(
+                f"Tool entry at index {index} (type=mcp, transport=stdio): "
+                "'command' is required."
+            )
+        if isinstance(command, str):
+            command = [command]
+        return MCPSource(
+            transport=transport,
+            namespace=namespace,
+            enabled=enabled,
+            command=tuple(command),
+            env=entry.get("env"),
+            persistent=entry.get("persistent", True),
+            allow_private_hosts=allow_private_hosts,
+            tags=tags,
+            include=include,
+            exclude=exclude,
+        )
+
+    # sse or streamable-http
+    url = entry.get("url")
+    if not url:
+        raise ConfigError(
+            f"Tool entry at index {index} (type=mcp, transport={raw_transport}): "
+            "'url' is required."
+        )
+    return MCPSource(
+        transport=transport,
+        namespace=namespace,
+        enabled=enabled,
+        url=url,
+        headers=entry.get("headers"),
+        persistent=entry.get("persistent", True),
+        allow_private_hosts=allow_private_hosts,
+        tags=tags,
+        include=include,
+        exclude=exclude,
+    )
+
+
+# --- openapi source ----------------------------------------------------------
+
+
+def _build_openapi_source(
+    entry: dict[str, Any],
+    index: int,
+    namespace: str | None,
+    enabled: bool,
+) -> OpenAPISource:
+    url = entry.get("url")
+    if not url:
+        raise ConfigError(
+            f"Tool entry at index {index} (type=openapi): 'url' is required."
+        )
+
+    auth = None
+    auth_data = entry.get("auth")
+    if auth_data is not None:
+        if not isinstance(auth_data, dict):
+            raise ConfigError(
+                f"Tool entry at index {index} (type=openapi): 'auth' must be a mapping."
+            )
+        auth = _build_auth(auth_data, index)
+
+    raw_tags = entry.get("tags", [])
+    if not isinstance(raw_tags, list):
+        raise ConfigError(
+            f"Tool entry at index {index}: 'tags' must be a list, "
+            f"got {type(raw_tags).__name__}."
+        )
+    tags = tuple(str(t) for t in raw_tags)
+
+    include, exclude = _parse_name_patterns(entry, index, "openapi")
+
+    allow_private_hosts = entry.get("allow_private_hosts", False)
+    if not isinstance(allow_private_hosts, bool):
+        raise ConfigError(
+            f"Tool entry at index {index} (type=openapi): "
+            f"'allow_private_hosts' must be a boolean, "
+            f"got {type(allow_private_hosts).__name__}."
+        )
+
+    return OpenAPISource(
+        url=url,
+        namespace=namespace,
+        enabled=enabled,
+        auth=auth,
+        base_url=entry.get("base_url"),
+        tags=tags,
+        include=include,
+        exclude=exclude,
+        allow_private_hosts=allow_private_hosts,
+    )
+
+
+# --- auth ---------------------------------------------------------------------
+
+
+def _build_auth(data: dict[str, Any], tool_index: int) -> AuthConfig:
+    unknown = sorted(set(data) - _KNOWN_AUTH_KEYS)
+    if unknown:
+        rendered = ", ".join(repr(key) for key in unknown)
+        raise ConfigError(
+            f"Tool entry at index {tool_index} (type=openapi): "
+            f"unrecognised key(s) under 'auth': {rendered}. "
+            f"Valid keys: {', '.join(sorted(_KNOWN_AUTH_KEYS))}."
+        )
+
+    auth_type = data.get("type", "bearer")
+    token: str | None = None
+    token_env = data.get("token_env")
+
+    if token_env:
+        token = _resolve_env(token_env, tool_index)
+    elif "token" in data:
+        token = data["token"]
+
+    return AuthConfig(
+        type=auth_type,
+        token=token,
+        token_env=token_env,
+        header_name=data.get("header_name", "Authorization"),
+    )
+
+
+def _resolve_env(var_name: str, tool_index: int) -> str:
+    value = os.environ.get(var_name)
+    if value is None:
+        raise ConfigError(
+            f"Tool entry at index {tool_index}: environment variable "
+            f"'{var_name}' is not set (referenced by token_env)."
+        )
+    return value
