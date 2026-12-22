@@ -22,11 +22,15 @@ Downstream packages are notified on release via `notify-downstream.yml`.
 ## Architecture
 
 ToolRegistry is organized around a central `ToolRegistry` class composed of
-8 orthogonal mixins:
+11 direct mixins (`RegistrationMixin` itself composes `IntegrationRegistrationMixin`):
 
 | Mixin | File | Responsibility |
 |-------|------|----------------|
-| RegistrationMixin | `_mixins/registration.py` | Register/unregister tools from functions, classes, MCP, OpenAPI |
+| RegistrationMixin | `_mixins/registration.py` | Register/unregister tools, overrides, native registration |
+| IntegrationRegistrationMixin | `_mixins/integration_registration.py` | Class, MCP, OpenAPI, and LangChain registration and refresh |
+| DiscoveryMixin | `_mixins/discovery.py` | Tool discovery mode, deferred set, and discovery sync |
+| ExecutionMixin | `_mixins/execution.py` | Single-tool invoke/ainvoke, access checks, result finalization |
+| BatchExecutionMixin | `_mixins/batch_execution.py` | Multi-tool call execution, result wrapping, message builders |
 | SkillsMixin | `_mixins/skills.py` | Discover, load, select, and expose Agent Skills |
 | EnableDisableMixin | `_mixins/enable_disable.py` | Enable/disable tools, track reasons, metadata updates |
 | NamespaceMixin | `_mixins/namespace.py` | Namespace prefixing, merge, spinoff sub-registries |
@@ -39,8 +43,11 @@ Key standalone modules:
 
 | Module | Purpose |
 |--------|---------|
-| `tool.py` | `Tool`, `ToolMetadata`, `ToolTag`, `TOOLCALL_REASON_PROPERTY` |
-| `tool_registry.py` | `ToolRegistry` (composes the 8 mixins) |
+| `tool.py` | `Tool` and re-exports of metadata/schema helpers |
+| `_tool_metadata.py` | `ToolMetadata`, `ToolTag`, `tool_metadata`, `copy_tool_metadata` |
+| `tool_schema.py` | Provider schema transformations and null-branch helpers |
+| `tool_registry.py` | `ToolRegistry` (composes the 11 direct mixins) |
+| `result_store.py` | `ResultStore`, result scopes, and persistence constants |
 | `tool_wrapper.py` | Tool wrapper base classes |
 | `parameter_models.py` | JSON Schema generation from Python signatures |
 | `schema_diff.py` | Compatible/breaking classification of schema changes |
@@ -68,7 +75,7 @@ Key standalone modules:
 src/toolregistry/
 ├── __init__.py              # Exports, __version__
 ├── tool.py                  # Tool, ToolMetadata, ToolTag
-├── tool_registry.py         # ToolRegistry (composes 8 mixins)
+├── tool_registry.py         # ToolRegistry (composes 11 direct mixins)
 ├── tool_wrapper.py          # Tool wrapper base classes
 ├── parameter_models.py      # JSON Schema from signatures
 ├── schema_diff.py           # Schema compatibility classification
@@ -80,13 +87,17 @@ src/toolregistry/
 ├── _http.py                 # Base-URL HTTP clients and config
 ├── _serialisation.py        # Tool-result JSON encoding
 ├── _validation.py           # Shared metadata field validation
+├── _tool_metadata.py        # Tool metadata model and declaration helpers
+├── tool_schema.py           # Provider schema transformations
+├── result_store.py          # Persisted result store and owner scopes
 ├── _async_runtime.py        # Sync→async bridge event loop
 ├── _warnings.py             # Caller-attributed warnings
 ├── _netpolicy.py            # Outbound address policy implementation
 ├── skills/                  # Agent Skills store and tool exposure
-│   ├── _store.py            # Discovery, prompts, selection, safe resources
+│   ├── _discovery.py        # Skill root scanning and frontmatter parsing
+│   ├── _store.py            # Store, selection, safe resources
 │   └── _tools.py            # Catalog and per-skill tool builders
-├── _mixins/                 # 8 mixin classes (see Architecture; admin lifecycle is a lazy shim)
+├── _mixins/                 # ToolRegistry composition mixins (see Architecture)
 ├── llm/                     # Discovery, truncation, tool calls, Rosetta bridge
 ├── runtimes/                # PTC (Programmatic Tool Calling) bridge
 ├── execution_log.py         # Call history and warning capture
