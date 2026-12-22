@@ -18,7 +18,7 @@ from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult
 from mcp.types import Tool as ToolSpec
 
-from ..._netpolicy import (
+from ...netpolicy import (
     PrivateAddressError,
     UnsafeAddressError,
     validate_outbound_url_async,

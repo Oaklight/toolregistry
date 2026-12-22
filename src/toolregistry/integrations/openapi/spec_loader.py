@@ -3,7 +3,7 @@ import json
 from typing import Any
 from urllib.parse import urlparse
 
-from ..._netpolicy import (
+from ...netpolicy import (
     validate_outbound_url,
     validate_outbound_url_async,
 )

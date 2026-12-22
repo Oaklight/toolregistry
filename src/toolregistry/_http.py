@@ -22,7 +22,7 @@ import warnings
 from typing import Any, Literal, overload
 from urllib.parse import urlparse
 
-from ._netpolicy import validate_outbound_url, validate_outbound_url_async
+from .netpolicy import validate_outbound_url, validate_outbound_url_async
 from ._vendor.httpclient import AsyncClient, Client
 
 __all__ = [
