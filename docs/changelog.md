@@ -18,6 +18,8 @@ hide:
 
 ### 新增
 
+- **PTC 跟进 codecell 0.4.0**：`ptc` extra 要求 `codecell>=0.4.0,<0.5.0`。PTC 桥接层继续基于 `IpcSubprocessRuntime` 运行，工具调用仍经 `registry._invoke_raw()` 转发，`programmatic_tool_call` 保持 `code`/`timeout` 接口不变。codecell 0.4 新增依赖环境清单、`env`/`cwd`/`workspace`/`stdin` 执行选项、环境描述与进程级准入控制；内置工具不会暴露这些选项。参见[程序化工具调用](usage/programmatic_tool_calling.md)。
+
 - **PTC 跟进 codecell 0.3.0**：`ptc` extra 要求 `codecell>=0.3.0,<0.4.0`。`programmatic_tool_call` 会返回超时或失败前已打印的输出；超时消息会指出当时正在调用的工具（`CodeResult.timeout_tool`）。工具失败以 `ToolError` 呈现（`RuntimeError` 的子类，带 `.tool`、`.error_type`、`.message`）。`registry.ptc.enable(tool_timeout=..., max_tool_calls=...)` 把单次调用超时和调用次数上限传给运行时。非 Python 标识符的工具名会得到下划线别名（`fs/file_search-grep` 变为 `fs_file_search_grep`）。被验证器拒绝或无法解析的代码返回 `Error: code rejected before execution: ...`，不再抛异常。工具描述和安全文档说明 AST 验证器是建议性的，程序可以绕过。参见[程序化工具调用](usage/programmatic_tool_calling.md)。
 
 - **`AsyncRuntime`、`qualified_tool_name` 与 `operation_id` 成为公开 API**：`toolregistry.AsyncRuntime`（共享的同步到异步桥接）、`toolregistry.qualified_tool_name`（注册时使用的带命名空间的工具名）和 `toolregistry.integrations.openapi.operation_id`（OpenAPI 操作名规则）无需再访问私有模块即可导入，因此外部的管理面板或注册前端能算出与 core 注册时一致的名字。私有写法 `toolregistry._async_runtime`、`toolregistry._names` 与 `integrations.openapi.integration._operation_id` 仍然可用。

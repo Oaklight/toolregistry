@@ -138,7 +138,7 @@ registry.ptc.disable()
 
 ## 依赖
 
-PTC 需要 `codecell` 包：
+PTC 需要 `codecell` 包（0.4.x；`codecell>=0.4.0,<0.5.0`）：
 
 ```bash
 pip install toolregistry[ptc]
