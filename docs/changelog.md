@@ -40,6 +40,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Vendored zerodep modules follow the 2026.11.20 release** (#476): `skills` is 0.5.1, `frontmatter` is 0.3.1, and the existing `yaml` dependency moves to 0.4.0, which adds the PyYAML `safe_load`/`safe_dump` aliases without changing the parser. The module set comes from the zerodep `v2026.11.20` release; #486 adds the network modules from the same tag.
 
+### Fixed
+
+#### Core
+
+- **A batch of PTC calls no longer loses extra calls to codecell admission**: `programmatic_tool_call` is marked `is_concurrency_safe=False`, so `execute_tool_calls()` runs a batch containing PTC calls sequentially. codecell 0.4 admits at most four concurrent executions per process by default and refuses rather than queues further calls; without this, the fifth and later PTC calls in one batch returned `AdmissionRejected` errors. See [Programmatic Tool Calling](usage/programmatic_tool_calling.md).
+
 ## [0.21.0] - 2026-11-09
 
 ### Added
