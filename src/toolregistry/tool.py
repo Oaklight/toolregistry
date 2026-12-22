@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, TypeVar, get_type_hints
 
 from ._names import NameSeparator, qualify_name
+from ._validation import (
+    HINT_METADATA_FIELDS as HINT_METADATA_FIELDS,
+    validate_metadata_field as validate_metadata_field,
+)
 from .parameter_models import (
     _generate_parameters_model,
     _normalize_union_keywords,
