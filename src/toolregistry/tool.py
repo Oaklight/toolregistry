@@ -18,7 +18,7 @@ from .parameter_models import (
     warn_untyped_parameters,
 )
 from .llm.tool_calls import API_FORMATS
-from .tool_metadata import (
+from ._tool_metadata import (
     DECLARABLE_TOOL_METADATA_FIELDS as DECLARABLE_TOOL_METADATA_FIELDS,
     ToolMetadata,
     ToolTag as ToolTag,
