@@ -40,6 +40,12 @@ hide:
 
 - **Vendored 的 zerodep 模块跟进 2026.11.20 版本**（#476）：`skills` 为 0.5.1，`frontmatter` 为 0.3.1，现有 `yaml` 依赖升级到 0.4.0；该版本新增 PyYAML 的 `safe_load`/`safe_dump` 别名，解析行为不变。该模块集来自 zerodep `v2026.11.20` 发行版；#486 从同一 tag 更新网络模块。
 
+### 修复
+
+#### Core
+
+- **一批 PTC 调用不再因 codecell 准入限制丢失多余调用**：`programmatic_tool_call` 标记为 `is_concurrency_safe=False`，因此包含 PTC 调用的 `execute_tool_calls()` 批次会顺序执行。codecell 0.4 默认每个进程最多同时执行四个调用，超过时直接拒绝而不是排队；在此修复前，同一批次中第五个及之后的 PTC 调用会返回 `AdmissionRejected` 错误。参见[程序化工具调用](usage/programmatic_tool_calling.md)。
+
 ## [0.21.0] - 2026-11-09
 
 ### 新增
