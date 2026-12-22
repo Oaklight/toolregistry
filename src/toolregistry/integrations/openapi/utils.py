@@ -9,7 +9,7 @@ existing imports and monkeypatches keep working.
 from typing import Any
 from urllib.parse import urlparse
 
-from ..._netpolicy import UnsafeAddressError, validate_outbound_url
+from ...netpolicy import UnsafeAddressError, validate_outbound_url
 from ..._vendor.httpclient import (
     AsyncClient as AsyncClient,
 )

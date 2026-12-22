@@ -6,7 +6,7 @@ from typing import Any
 from ...errors import ResponseTooLargeError
 from ...events import ChangeEvent, ChangeEventType, RefreshResult
 from ...schema_diff import SchemaChangeKind, classify_tool_change
-from ..._netpolicy import UnsafeAddressError, validate_outbound_url
+from ...netpolicy import UnsafeAddressError, validate_outbound_url
 
 from ..._names import NameSeparator, qualified_tool_name
 from ...tool import Tool, ToolMetadata
