@@ -210,6 +210,27 @@ class TestNamespaceAliases:
         assert _python_alias("a-b", {"a_b"}) == "a_b_2"
 
 
+class TestCodecell04Features:
+    """PTC behaviour under codecell 0.4 admission limits."""
+
+    def test_batch_of_more_ptc_calls_runs_without_admission_errors(self, registry):
+        from toolregistry.llm.tool_calls import ToolCall, ToolCallResult
+
+        registry.ptc.enable(timeout=20)
+        assert registry.get_tool(PTC_TOOL_NAME).metadata.is_concurrency_safe is False
+        calls = [
+            ToolCall(
+                id=f"call_{i}",
+                name=PTC_TOOL_NAME,
+                arguments='{"code": "print(add(a=1, b=2))"}',
+            )
+            for i in range(5)
+        ]
+        results = registry.execute_tool_calls(calls)
+        assert all(isinstance(result, ToolCallResult) for result in results)
+        assert [result.result.strip() for result in results] == ["3"] * 5
+
+
 class TestRunErrors:
     def test_rejected_code_returns_reason(self, registry):
         registry.ptc.enable()
