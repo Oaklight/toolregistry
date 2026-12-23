@@ -1,13 +1,19 @@
-# ToolRegistry
+<p align="center">
+  <h1 align="center">ToolRegistry</h1>
+</p>
 
-[![PyPI version](https://img.shields.io/pypi/v/toolregistry?color=green)](https://pypi.org/project/toolregistry/)
-[![TestPyPI version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Ftest.pypi.org%2Fpypi%2Ftoolregistry%2Fjson&query=%24.info.version&label=TestPyPI&color=orange)](https://test.pypi.org/project/toolregistry/)
-[![GitHub release](https://img.shields.io/github/v/release/Oaklight/ToolRegistry?color=green)](https://github.com/Oaklight/ToolRegistry/releases/latest)
-[![CI](https://github.com/Oaklight/ToolRegistry/actions/workflows/ci.yml/badge.svg)](https://github.com/Oaklight/ToolRegistry/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
-[![arXiv](https://img.shields.io/badge/arXiv-2507.10593-b31b1b.svg)](https://arxiv.org/abs/2507.10593)
+<p align="center">
+  <a href="https://pypi.org/project/toolregistry/"><img src="https://img.shields.io/pypi/v/toolregistry?color=green" alt="PyPI version"></a>
+  <a href="https://test.pypi.org/project/toolregistry/"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Ftest.pypi.org%2Fpypi%2Ftoolregistry%2Fjson&query=%24.info.version&label=TestPyPI&color=orange" alt="TestPyPI version"></a>
+  <a href="https://github.com/Oaklight/ToolRegistry/releases/latest"><img src="https://img.shields.io/github/v/release/Oaklight/ToolRegistry?color=green" alt="GitHub release"></a>
+  <a href="https://github.com/Oaklight/ToolRegistry/actions/workflows/ci.yml"><img src="https://github.com/Oaklight/ToolRegistry/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT"></a>
+  <a href="https://arxiv.org/abs/2507.10593"><img src="https://img.shields.io/badge/arXiv-2507.10593-b31b1b.svg" alt="arXiv"></a>
+</p>
 
-[English Version](README_en.md) | 中文版
+<p align="center">
+  <a href="README_en.md">English Version</a> | 中文版
+</p>
 
 一个协议无关的工具管理库，面向支持函数调用的大语言模型。
 
