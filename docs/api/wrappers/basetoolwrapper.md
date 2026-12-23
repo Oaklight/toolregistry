@@ -44,19 +44,24 @@ BaseToolWrapper 遵循模板方法模式，具有以下设计：
 
 ## API 参考
 
-::: toolregistry.tool_wrapper.BaseToolWrapper
+::: toolregistry.tools.wrapper.BaseToolWrapper
     options:
         show_source: false
         show_root_heading: true
         show_root_toc_entry: false
         merge_init_into_class: true
 
+## 兼容性
+
+实现位于 `toolregistry.tools.wrapper`。v0.21.0 的别名
+`toolregistry.tool_wrapper` 会发出 `DeprecationWarning`，并在 0.23 移除。
+
 ## 使用示例
 
 ### 基本包装器实现
 
 ```python
-from toolregistry.tool_wrapper import BaseToolWrapper
+from toolregistry.tools.wrapper import BaseToolWrapper
 from typing import Any, List, Optional
 
 class CustomToolWrapper(BaseToolWrapper):

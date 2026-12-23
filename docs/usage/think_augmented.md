@@ -67,7 +67,7 @@ registry.disable_think_augment()
 
 ```python
 from toolregistry import ToolRegistry
-from toolregistry.tool import Tool, ToolMetadata
+from toolregistry.tools.tool import Tool, ToolMetadata
 
 registry = ToolRegistry()  # core 中 think_augment=False（默认）
 

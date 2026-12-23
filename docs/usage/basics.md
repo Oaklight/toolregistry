@@ -57,19 +57,19 @@ print(available_tools) # ['add', 'subtract']
    print(add_result) # 9
    ```
 
-2. 作为 `toolregistry.tool.Tool`
+2. 作为 `toolregistry.tools.tool.Tool`
 
    使用 `get_tool` 显式暴露 Tool 接口。
 
    ```python
    add_tool = registry.get_tool("add")
-   print(type(add_tool)) # <class 'toolregistry.tool.Tool'>
+   print(type(add_tool)) # <class 'toolregistry.tools.tool.Tool'>
 
    value = add_tool.run({"a": 7, "b": 8})
    print(value) # 15.0
    ```
 
-   注意结果是 15.0 而不是 15，因为 `add` 函数的类型提示将 `a` 和 `b` 都指定为浮点数。在 `toolregistry.tool.Tool` 中进行模式验证时，整数输入被转换为浮点数（7.0 和 8.0），从而产生浮点数输出。
+   注意结果是 15.0 而不是 15，因为 `add` 函数的类型提示将 `a` 和 `b` 都指定为浮点数。在 `toolregistry.tools.tool.Tool` 中进行模式验证时，整数输入被转换为浮点数（7.0 和 8.0），从而产生浮点数输出。
 
 ## 工具的 JSON 模式
 

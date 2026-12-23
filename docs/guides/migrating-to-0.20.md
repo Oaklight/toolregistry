@@ -41,7 +41,10 @@ registry.register(..., source="mcp", allow_private_hosts=True)
 - NAT64 本地使用前缀 `64:ff9b:1::/48` 整段拒绝。它的 IPv4 地址位于与部署相关的位置，读取低 32 位会判定错误的位：`64:ff9b:1::808:808` 在那里看起来是 `8.8.8.8`，实际内嵌目标是 `0.0.0.0`。
 - NAT64 知名前缀 `64:ff9b::/96` 会被解开，并按低 32 位中的 IPv4 地址判定，因此 `64:ff9b::7f00:1` 不再到达 `127.0.0.1`，而通过 NAT64 访问公网地址仍然可用。
 
-0.20.1 还把该策略公开为 `toolregistry.netpolicy`；`toolregistry._netpolicy` 仍可导入，并解析到相同的对象。完整约定见[出站地址策略](../api/core/netpolicy.md)。
+0.20.1 还把该策略公开为 `toolregistry.netpolicy`。在当前布局中，规范路径是
+`toolregistry.transport.netpolicy`；v0.21.0 的别名 `toolregistry.netpolicy` 会发出
+`DeprecationWarning`，并在 0.23 移除。私有写法 `_netpolicy` 不再保留。
+完整约定见[出站地址策略](../api/core/netpolicy.md)。
 
 ## 重定向
 

@@ -41,6 +41,9 @@ Tool 类遵循数据传输对象模式，包含以下关键组件：
 
 ## API 参考
 
+v0.21.0 的别名 `toolregistry.tool` 会发出 `DeprecationWarning`，并在 0.23 移除；
+请从 `toolregistry.tools.tool` 导入。
+
 ::: toolregistry.Tool
     options:
         show_source: false
@@ -184,7 +187,7 @@ print(updated.metadata.last_refreshed_at)  # "2026-09-15T08:00:00Z"
 
 ```python
 from toolregistry import Tool
-from toolregistry.tool import ToolMetadata, ToolTag
+from toolregistry.tools.tool import ToolMetadata, ToolTag
 
 tagged = Tool.from_function(
     lambda: "state",

@@ -1,11 +1,11 @@
 # 出站地址策略
 
-`toolregistry.netpolicy` 在连接打开之前回答一个问题：**这个 URL 能否被拨号？**
+`toolregistry.transport.netpolicy` 在连接打开之前回答一个问题：**这个 URL 能否被拨号？**
 URL 可能来自文档、管理面板请求或配置文件，而进程通常运行在信任对端网络中。
 该策略会解析主机名，并拒绝所有不是全球可达单播地址的答案。
 
 ```python
-from toolregistry.netpolicy import UnsafeAddressError, validate_outbound_url
+from toolregistry.transport.netpolicy import UnsafeAddressError, validate_outbound_url
 
 validate_outbound_url("https://api.example.com/openapi.json")  # 通过
 validate_outbound_url("http://127.0.0.1:8000/spec.json")       # PrivateAddressError
@@ -45,7 +45,7 @@ def resolve_outbound_url(url: str, *, allow_private_hosts: bool = False) -> tupl
 检查与拨号之间的 DNS 重绑定窗口。
 
 ```python
-from toolregistry.netpolicy import resolve_outbound_url
+from toolregistry.transport.netpolicy import resolve_outbound_url
 
 url, addresses = resolve_outbound_url("https://api.example.com/spec.json")
 # 把 addresses 交给支持固定连接地址的传输层。
@@ -70,7 +70,7 @@ url, addresses = resolve_outbound_url("https://api.example.com/spec.json")
 scheme 没有开关。
 
 ```python
-from toolregistry.netpolicy import PrivateAddressError
+from toolregistry.transport.netpolicy import PrivateAddressError
 
 try:
     validate_outbound_url("http://localhost:11434")
@@ -153,8 +153,10 @@ NAT64 本地使用前缀（`64:ff9b:1::/48`）整段拒绝。RFC 8215 将 IPv4 �
 
 ## 兼容性
 
-`toolregistry._netpolicy` 仍可导入，并解析到相同的对象。新代码应从
-`toolregistry.netpolicy` 导入。
+实现位于 `toolregistry.transport._netpolicy`。
+`toolregistry.transport.netpolicy` 是规范模块。v0.21.0 的别名
+`toolregistry.netpolicy` 会发出 `DeprecationWarning`，并在 0.23 移除；
+私有写法 `_netpolicy` 不再保留。
 
 ## 另见
 
