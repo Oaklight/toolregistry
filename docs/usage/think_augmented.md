@@ -67,7 +67,7 @@ Individual tools can override the registry setting via `ToolMetadata.think_augme
 
 ```python
 from toolregistry import ToolRegistry
-from toolregistry.tool import Tool, ToolMetadata
+from toolregistry.tools.tool import Tool, ToolMetadata
 
 registry = ToolRegistry()  # think_augment=False by default in core
 

@@ -68,9 +68,11 @@ on:
   IPv4 address in its low 32 bits, so `64:ff9b::7f00:1` no longer reaches
   `127.0.0.1` while NAT64 access to a public address still works.
 
-0.20.1 also publishes the policy as `toolregistry.netpolicy`;
-`toolregistry._netpolicy` stays importable and resolves to the same objects.
-The full contract is in [Outbound Address Policy](../api/core/netpolicy.md).
+0.20.1 also publishes the policy as `toolregistry.netpolicy`. In the current
+layout the canonical path is `toolregistry.transport.netpolicy`; the v0.21.0
+alias `toolregistry.netpolicy` emits `DeprecationWarning` and will be removed in
+0.23. The private `_netpolicy` spelling is not preserved. The full contract is in
+[Outbound Address Policy](../api/core/netpolicy.md).
 
 ## Redirects
 

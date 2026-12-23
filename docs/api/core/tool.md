@@ -41,6 +41,9 @@ The Tool class follows a data-transfer-object pattern with the following key com
 
 ## API Reference
 
+The v0.21.0 alias `toolregistry.tool` emits `DeprecationWarning` and will be
+removed in 0.23; import from `toolregistry.tools.tool`.
+
 ::: toolregistry.Tool
     options:
         show_source: false
@@ -185,7 +188,7 @@ print(updated.metadata.last_refreshed_at)  # "2026-09-15T08:00:00Z"
 
 ```python
 from toolregistry import Tool
-from toolregistry.tool import ToolMetadata, ToolTag
+from toolregistry.tools.tool import ToolMetadata, ToolTag
 
 tagged = Tool.from_function(
     lambda: "state",

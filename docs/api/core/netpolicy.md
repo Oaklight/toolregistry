@@ -1,13 +1,13 @@
 # Outbound Address Policy
 
-`toolregistry.netpolicy` answers one question before a connection is opened:
+`toolregistry.transport.netpolicy` answers one question before a connection is opened:
 **may this URL be dialed?** A URL that comes from a document, an admin request
 or a configuration file can name any host, while the process usually runs on a
 network that trusts its peers. The policy resolves the host and refuses every
 answer that is not a globally reachable unicast address.
 
 ```python
-from toolregistry.netpolicy import UnsafeAddressError, validate_outbound_url
+from toolregistry.transport.netpolicy import UnsafeAddressError, validate_outbound_url
 
 validate_outbound_url("https://api.example.com/openapi.json")  # ok
 validate_outbound_url("http://127.0.0.1:8000/spec.json")       # PrivateAddressError
@@ -49,7 +49,7 @@ instead of resolving the name again. That second resolution is the DNS
 rebinding window between the check and the dial.
 
 ```python
-from toolregistry.netpolicy import resolve_outbound_url
+from toolregistry.transport.netpolicy import resolve_outbound_url
 
 url, addresses = resolve_outbound_url("https://api.example.com/spec.json")
 # Pass `addresses` to a transport that accepts a pinned connect address.
@@ -77,7 +77,7 @@ has a switch (`allow_private_hosts=True`); a name that does not resolve, a
 malformed URL or an unsupported scheme does not.
 
 ```python
-from toolregistry.netpolicy import PrivateAddressError
+from toolregistry.transport.netpolicy import PrivateAddressError
 
 try:
     validate_outbound_url("http://localhost:11434")
@@ -172,8 +172,10 @@ A caller that fetches a URL someone else supplied owns those decisions.
 
 ## Compatibility
 
-`toolregistry._netpolicy` remains importable and resolves to the same objects.
-New code should import from `toolregistry.netpolicy`.
+The implementation lives in `toolregistry.transport._netpolicy`.
+`toolregistry.transport.netpolicy` is the canonical module. The v0.21.0 alias
+`toolregistry.netpolicy` emits `DeprecationWarning` and will be removed in 0.23;
+the private `_netpolicy` spelling is not preserved.
 
 ## See also
 

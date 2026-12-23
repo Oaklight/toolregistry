@@ -44,19 +44,25 @@ Return result
 
 ## API Reference
 
-::: toolregistry.tool_wrapper.BaseToolWrapper
+::: toolregistry.tools.wrapper.BaseToolWrapper
     options:
         show_source: false
         show_root_heading: true
         show_root_toc_entry: false
         merge_init_into_class: true
 
+## Compatibility
+
+The implementation lives in `toolregistry.tools.wrapper`. The v0.21.0 alias
+`toolregistry.tool_wrapper` emits `DeprecationWarning` and will be removed in
+0.23.
+
 ## Usage Examples
 
 ### Basic Wrapper Implementation
 
 ```python
-from toolregistry.tool_wrapper import BaseToolWrapper
+from toolregistry.tools.wrapper import BaseToolWrapper
 from typing import Any, List, Optional
 
 class CustomToolWrapper(BaseToolWrapper):

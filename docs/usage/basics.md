@@ -57,19 +57,19 @@ You can access the available tools in the following ways:
    print(add_result) # 9
    ```
 
-2. as a `toolregistry.tool.Tool`
+2. as a `toolregistry.tools.tool.Tool`
 
    Use `get_tool` to explicitly expose the Tool interface.
 
    ```python
    add_tool = registry.get_tool("add")
-   print(type(add_tool)) # <class 'toolregistry.tool.Tool'>
+   print(type(add_tool)) # <class 'toolregistry.tools.tool.Tool'>
 
    value = add_tool.run({"a": 7, "b": 8})
    print(value) # 15.0
    ```
 
-   Note that the result is 15.0 instead of 15 because the `add` function's type hints specify both `a` and `b` as floats. During schema validation in `toolregistry.tool.Tool`, integer inputs are converted to floats (7.0 and 8.0), resulting in a float output.
+   Note that the result is 15.0 instead of 15 because the `add` function's type hints specify both `a` and `b` as floats. During schema validation in `toolregistry.tools.tool.Tool`, integer inputs are converted to floats (7.0 and 8.0), resulting in a float output.
 
 ## JSON Schema of Tools
 
