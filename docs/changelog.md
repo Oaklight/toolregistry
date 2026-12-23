@@ -16,6 +16,8 @@ hide:
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-23
+
 ### 修复
 
 - **移动后的模块保留旧导入路径**：`toolregistry.execution_log` 与 `toolregistry.result_store` 仍可导入，作为指向 `toolregistry.executor.execution_log` 与 `toolregistry.executor.result_store` 的弃用别名，直到 0.23 移除。按 0.21 写法导入的下游代码继续可用；别名会发出 `DeprecationWarning`。参见[迁移指南](migration.md)。
