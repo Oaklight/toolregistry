@@ -18,6 +18,8 @@ hide:
 
 ### 新增
 
+- **PTC 跟进 codecell 0.4.1**：`ptc` extra 要求 `codecell>=0.4.1,<0.5.0`。codecell 0.4.1 是一个补丁版本，把包改为 `src/` 布局，并将内部模块归入 `deps`、`runtime` 与 `ipc`；公开 API 与 PTC 桥接层不变，因此 toolregistry 无需改代码。参见[程序化工具调用](usage/programmatic_tool_calling.md)。
+
 - **PTC 跟进 codecell 0.4.0**：`ptc` extra 要求 `codecell>=0.4.0,<0.5.0`。PTC 桥接层继续基于 `IpcSubprocessRuntime` 运行，工具调用仍经 `registry._invoke_raw()` 转发，`programmatic_tool_call` 保持 `code`/`timeout` 接口不变。codecell 0.4 新增依赖环境清单、`env`/`cwd`/`workspace`/`stdin` 执行选项、环境描述与进程级准入控制；内置工具不会暴露这些选项。参见[程序化工具调用](usage/programmatic_tool_calling.md)。
 
 - **PTC 跟进 codecell 0.3.0**：`ptc` extra 要求 `codecell>=0.3.0,<0.4.0`。`programmatic_tool_call` 会返回超时或失败前已打印的输出；超时消息会指出当时正在调用的工具（`CodeResult.timeout_tool`）。工具失败以 `ToolError` 呈现（`RuntimeError` 的子类，带 `.tool`、`.error_type`、`.message`）。`registry.ptc.enable(tool_timeout=..., max_tool_calls=...)` 把单次调用超时和调用次数上限传给运行时。非 Python 标识符的工具名会得到下划线别名（`fs/file_search-grep` 变为 `fs_file_search_grep`）。被验证器拒绝或无法解析的代码返回 `Error: code rejected before execution: ...`，不再抛异常。工具描述和安全文档说明 AST 验证器是建议性的，程序可以绕过。参见[程序化工具调用](usage/programmatic_tool_calling.md)。
