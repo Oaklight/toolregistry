@@ -53,7 +53,7 @@ def test_enable_admin_without_server_says_where_it_went(monkeypatch):
 
 
 def test_execution_log_lives_in_its_own_module():
-    from toolregistry.execution_log import (
+    from toolregistry.executor.execution_log import (
         ExecutionLog,
         ExecutionLogEntry,
         ExecutionStatus,

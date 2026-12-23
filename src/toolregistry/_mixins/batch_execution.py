@@ -21,7 +21,7 @@ from .execution import _ToolError
 
 if TYPE_CHECKING:
     from ..executor import ExecutionBackend
-    from ..tool import Tool
+    from ..tools.tool import Tool
 
 
 class BatchExecutionMixin:
@@ -177,7 +177,7 @@ class BatchExecutionMixin:
         """
         if self._execution_log is None:
             return
-        from ..execution_log import ExecutionLogEntry
+        from ..executor.execution_log import ExecutionLogEntry
 
         entry = ExecutionLogEntry.create(
             tool_name=tool_name,
@@ -369,7 +369,7 @@ class BatchExecutionMixin:
         call_arguments: dict[str, dict],
     ) -> tuple[dict[str, Any], dict[str, tuple[str, ...]]]:
         """Submit + collect each call in order (used when an unsafe tool is present)."""
-        from ..execution_log import warning_collector
+        from ..executor.execution_log import warning_collector
 
         raw_results: dict[str, Any] = {}
         call_warnings: dict[str, tuple[str, ...]] = {}
@@ -398,7 +398,7 @@ class BatchExecutionMixin:
         On the sync path, ``_resolve_backend`` promotes inline to thread,
         so every tool gets a pool handle — submit-all then collect-all.
         """
-        from ..execution_log import warning_collector
+        from ..executor.execution_log import warning_collector
         from ..executor import ExecutionHandle
 
         raw_results: dict[str, Any] = {}
@@ -469,7 +469,7 @@ class BatchExecutionMixin:
         :class:`_ToolError` on failure.  *warnings* contains any
         WARNING-level log messages captured during execution.
         """
-        from ..execution_log import warning_collector
+        from ..executor.execution_log import warning_collector
 
         tool_obj = self.get_tool(tc.name)
         if tool_obj is None:

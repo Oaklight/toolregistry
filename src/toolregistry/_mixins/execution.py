@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from ..executor import ExecutionBackend
     from ..llm.truncation import ResultScope, ResultStore
-    from ..tool import Tool
+    from ..tools.tool import Tool
 
 logger = logging.getLogger(__name__)
 
@@ -212,7 +212,7 @@ class ExecutionMixin:
             RuntimeError: If the tool is disabled.
             PermissionError: If denied by permission policy.
         """
-        from ..execution_log import ExecutionStatus
+        from ..executor.execution_log import ExecutionStatus
 
         tool_obj = self.get_tool(tool_name)
         if tool_obj is None:
@@ -269,7 +269,7 @@ class ExecutionMixin:
             invocation_id: Invocation ID for log grouping.
             warnings: Warning messages captured during execution.
         """
-        from ..execution_log import ExecutionStatus
+        from ..executor.execution_log import ExecutionStatus
 
         if error is not None:
             if isinstance(error, _ToolError):
@@ -387,7 +387,7 @@ class ExecutionMixin:
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
-        from ..execution_log import warning_collector
+        from ..executor.execution_log import warning_collector
 
         start = time.perf_counter()
         with warning_collector("toolregistry") as wc:
@@ -478,7 +478,7 @@ class ExecutionMixin:
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
-        from ..execution_log import warning_collector
+        from ..executor.execution_log import warning_collector
 
         start = time.perf_counter()
         # The backend calls fn(**kwargs), so the thunk collects them back
@@ -533,7 +533,7 @@ class ExecutionMixin:
         Returns the :class:`Tool` on success; raises ``KeyError`` /
         ``RuntimeError`` / ``PermissionError`` on failure.
         """
-        from ..execution_log import ExecutionStatus
+        from ..executor.execution_log import ExecutionStatus
 
         tool_obj = self.get_tool(tool_name)
         if tool_obj is None:
@@ -638,7 +638,7 @@ class ExecutionMixin:
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
-        from ..execution_log import warning_collector
+        from ..executor.execution_log import warning_collector
 
         start = time.perf_counter()
         outcome: Any

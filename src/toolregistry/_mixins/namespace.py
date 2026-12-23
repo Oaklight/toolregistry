@@ -5,12 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from collections.abc import Callable
 
-from .._names import (
+from ..tools.names import (
     NameSeparator,
     is_in_namespace,
     namespace_prefix,
 )
-from ..tool import Tool
+from ..tools.tool import Tool
 from ..utils import normalize_tool_name
 
 

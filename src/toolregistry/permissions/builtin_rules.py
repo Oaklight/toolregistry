@@ -1,6 +1,6 @@
 """Built-in permission rules for common tool classification patterns."""
 
-from ..tool import ToolTag
+from ..tools.tool import ToolTag
 from .policy import PermissionRule
 from .types import PermissionResult
 

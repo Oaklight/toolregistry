@@ -5,8 +5,8 @@ can name any host, while the process usually runs where the network trusts
 its peers.  The policy refuses a host that resolves to anything other than a
 globally reachable address, unless the caller opts in.
 
-This module is the implementation; ``toolregistry.netpolicy`` is the public
-entry point and re-exports the same objects.
+This module is the implementation. ``toolregistry.netpolicy`` and
+``toolregistry.transport.netpolicy`` are aliases for the same module object.
 
 Known limit: the addresses are resolved here and resolved again when the
 connection opens, so a name server that changes its answer in between (DNS

@@ -20,8 +20,8 @@ import warnings
 from collections.abc import Iterable
 from typing import Literal
 
-from .._names import normalize_tool_name
-from ..tool import Tool, ToolMetadata, ToolTag
+from ..tools.names import normalize_tool_name
+from ..tools.tool import Tool, ToolMetadata, ToolTag
 from ._store import MAX_RESOURCE_BYTES, Skill, SkillResourceError, SkillStore
 
 __all__ = [

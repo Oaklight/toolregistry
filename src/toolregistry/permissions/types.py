@@ -6,7 +6,7 @@ from typing import Any
 import dataclasses
 from dataclasses import dataclass, field
 
-from ..tool import ToolMetadata
+from ..tools.tool import ToolMetadata
 
 
 class PermissionResult(str, Enum):

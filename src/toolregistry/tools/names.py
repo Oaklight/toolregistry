@@ -17,7 +17,7 @@ import fnmatch
 import re
 from typing import Literal
 
-from ._warnings import warn_at_user_frame
+from .._internal.warnings import warn_at_user_frame
 
 __all__ = [
     "NameSeparator",

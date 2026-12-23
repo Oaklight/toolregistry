@@ -23,7 +23,7 @@ from typing import Any, Literal, overload
 from urllib.parse import urlparse
 
 from .netpolicy import validate_outbound_url, validate_outbound_url_async
-from ._vendor.httpclient import AsyncClient, Client
+from .._vendor.httpclient import AsyncClient, Client
 
 __all__ = [
     "DEFAULT_MAX_TOOL_RESPONSE_BYTES",

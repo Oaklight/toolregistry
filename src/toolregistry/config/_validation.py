@@ -5,7 +5,7 @@ from __future__ import annotations
 import warnings
 from typing import Any
 
-from .._validation import (
+from ..tools.validation import (
     MetadataFieldTypeError,
     ensure_optional_bool,
     ensure_optional_string,

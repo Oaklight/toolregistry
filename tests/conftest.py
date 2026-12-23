@@ -7,7 +7,7 @@ import weakref
 import pytest
 
 from toolregistry import Tool, ToolRegistry
-from toolregistry._async_runtime import AsyncRuntime
+from toolregistry.executor.async_runtime import AsyncRuntime
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +195,7 @@ _PUBLIC_TEST_ADDRESS = "93.184.216.34"
 @pytest.fixture(autouse=True)
 def _stub_outbound_dns(monkeypatch):
     """Keep the suite hermetic and the address cache clean."""
-    from toolregistry import _netpolicy
+    from toolregistry.transport import _netpolicy
 
     _netpolicy.clear_address_cache()
 

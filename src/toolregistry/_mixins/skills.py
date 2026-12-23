@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from .._names import NameSeparator, qualified_tool_name
+from ..tools.names import NameSeparator, qualified_tool_name
 from ..skills import (
     Skill,
     SkillResource,
@@ -18,7 +18,7 @@ from ..skills import (
 
 if TYPE_CHECKING:
     from ..config import SkillSource, ToolConfig
-    from ..tool import Tool
+    from ..tools.tool import Tool
 
 
 class SkillsMixin:

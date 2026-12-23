@@ -5,13 +5,13 @@ from typing import Any
 
 from ...errors import ResponseTooLargeError
 from ...events import ChangeEvent, ChangeEventType, RefreshResult
-from ...schema_diff import SchemaChangeKind, classify_tool_change
-from ...netpolicy import UnsafeAddressError, validate_outbound_url
+from ...tools.schema_diff import SchemaChangeKind, classify_tool_change
+from ...transport.netpolicy import UnsafeAddressError, validate_outbound_url
 
-from ..._names import NameSeparator, qualified_tool_name
-from ...tool import Tool, ToolMetadata
+from ...tools.names import NameSeparator, qualified_tool_name
+from ...tools.tool import Tool, ToolMetadata
 from ...tool_registry import ToolRegistry
-from ...tool_wrapper import BaseToolWrapper
+from ...tools.wrapper import BaseToolWrapper
 from ...utils import (
     HttpClientConfig,
     OpenAPIPathError,
@@ -517,7 +517,7 @@ class OpenAPIIntegration:
             allow_replace: Acknowledge replacing an already-registered tool
                 under the same name without warning.
         """
-        from ..._async_runtime import AsyncRuntime
+        from ...executor.async_runtime import AsyncRuntime
 
         AsyncRuntime.run_sync(
             self.register_openapi_tools_async(
@@ -938,7 +938,7 @@ class OpenAPIIntegration:
         openapi_spec: dict[str, Any] | None = None,
     ) -> RefreshResult:
         """Synchronous version of :meth:`refresh_async`."""
-        from ..._async_runtime import AsyncRuntime
+        from ...executor.async_runtime import AsyncRuntime
 
         with self._refresh_lock:
             return AsyncRuntime.run_sync(self.refresh_async(openapi_spec))

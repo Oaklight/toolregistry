@@ -1,6 +1,6 @@
-from ._async_runtime import AsyncRuntime
-from ._names import qualified_tool_name
-from .execution_log import (
+from .executor.async_runtime import AsyncRuntime
+from .tools.names import qualified_tool_name
+from .executor.execution_log import (
     ExecutionLog,
     ExecutionLogEntry,
     ExecutionStatus,
@@ -19,7 +19,7 @@ from .events import (
     PostRegisterHook,
     RefreshResult,
 )
-from .schema_diff import SchemaChangeKind
+from .tools.schema_diff import SchemaChangeKind
 from .executor import (
     ExecutionContext,
     ProcessPoolBackend,
@@ -40,7 +40,7 @@ from .llm.discovery import (
     ToolDiscoveryTool,
 )
 from .llm.tool_calls import ErrorResult, ResultList, ToolCallResult
-from .tool import Tool, ToolMetadata, ToolTag, copy_tool_metadata, tool_metadata
+from .tools.tool import Tool, ToolMetadata, ToolTag, copy_tool_metadata, tool_metadata
 from .tool_registry import ToolRegistry
 from .skills import (
     Skill,

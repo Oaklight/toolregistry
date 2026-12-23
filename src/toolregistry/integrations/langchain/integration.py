@@ -25,10 +25,10 @@ import asyncio
 from typing import Any
 
 from ..._vendor.structlog import get_logger
-from ..._names import NameSeparator, qualified_tool_name
-from ...tool import Tool, ToolMetadata
+from ...tools.names import NameSeparator, qualified_tool_name
+from ...tools.tool import Tool, ToolMetadata
 from ...tool_registry import ToolRegistry
-from ...tool_wrapper import BaseToolWrapper
+from ...tools.wrapper import BaseToolWrapper
 from ...utils import ToolNameFilter, normalize_tool_name
 
 logger = get_logger()

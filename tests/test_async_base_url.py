@@ -12,8 +12,8 @@ import asyncio
 
 import pytest
 
-from toolregistry import _netpolicy
-from toolregistry._netpolicy import UnsafeAddressError, clear_address_cache
+from toolregistry.transport import _netpolicy
+from toolregistry.transport._netpolicy import UnsafeAddressError, clear_address_cache
 from toolregistry.utils import _BaseUrlAsyncClient
 
 BASE_URL = "https://api.example.test"
