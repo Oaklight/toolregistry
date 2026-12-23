@@ -120,7 +120,7 @@ class PtcController:
             )
 
         from ._ptc_tool import PtcTool
-        from ..tool import Tool, ToolMetadata
+        from ..tools.tool import Tool, ToolMetadata
 
         executor = PtcTool(
             self._registry,

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from ..result_store import (
+from ..executor.result_store import (
     DEFAULT_READ_RESULT_LIMIT as DEFAULT_READ_RESULT_LIMIT,
     DEFAULT_RESULT_IDLE_TTL_SECONDS as DEFAULT_RESULT_IDLE_TTL_SECONDS,
     DEFAULT_RESULT_QUOTA_BYTES as DEFAULT_RESULT_QUOTA_BYTES,

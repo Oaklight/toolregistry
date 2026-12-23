@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, Any, Literal
 from collections.abc import Callable
 
 from .executor import InlineBackend, ProcessPoolBackend, ThreadBackend
-from .tool import ToolTag
+from .tools.tool import ToolTag
 
 if TYPE_CHECKING:
-    from .tool import Tool
+    from .tools.tool import Tool
 from .llm.truncation import (
     CHARS_PER_TOKEN as CHARS_PER_TOKEN,
     CONTENT_BLOCK_MARKER_RESERVE as CONTENT_BLOCK_MARKER_RESERVE,
@@ -299,7 +299,7 @@ class ToolRegistry(
         no store there is nothing to read, and a tool that always fails
         would only pollute the model's tool list.
         """
-        from .tool import Tool, ToolMetadata
+        from .tools.tool import Tool, ToolMetadata
 
         self.register(
             Tool.from_function(

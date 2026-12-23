@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, cast
 from ..events import ChangeCallback, ChangeEvent, PostRegisterHook
 
 if TYPE_CHECKING:
-    from ..tool import Tool
+    from ..tools.tool import Tool
     from ..tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)

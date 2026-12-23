@@ -6,7 +6,7 @@ from typing import Any
 
 from mcp.types import CallToolResult
 
-from ..._async_runtime import AsyncRuntime
+from ...executor.async_runtime import AsyncRuntime
 from ..._vendor.structlog import get_logger
 from .client import MCPClient
 

@@ -27,7 +27,7 @@ from ..events import ChangeEvent, ChangeEventType
 from .tool_calls import API_FORMATS
 
 if TYPE_CHECKING:
-    from ..tool import Tool
+    from ..tools.tool import Tool
     from ..tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)

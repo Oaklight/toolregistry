@@ -15,7 +15,7 @@ from ..permissions import (
 
 if TYPE_CHECKING:
     from ..events import ChangeEvent
-    from ..tool import Tool
+    from ..tools.tool import Tool
 
 
 class PermissionsMixin:

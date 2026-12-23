@@ -909,7 +909,7 @@ class TestDetermineUrls:
 
     def test_probing_a_loopback_host_is_refused_by_default(self):
         """The policy runs before a probe opens a connection (#370)."""
-        from toolregistry._netpolicy import UnsafeAddressError
+        from toolregistry.transport._netpolicy import UnsafeAddressError
 
         with pytest.raises(UnsafeAddressError):
             determine_urls("http://127.0.0.1:19999")
@@ -1412,7 +1412,7 @@ class TestOutboundPolicy:
 
     def test_private_spec_url_is_refused_before_any_io(self, monkeypatch):
         import toolregistry.integrations.openapi.utils as openapi_utils
-        from toolregistry._netpolicy import UnsafeAddressError
+        from toolregistry.transport._netpolicy import UnsafeAddressError
 
         reached: list[str] = []
         monkeypatch.setattr(

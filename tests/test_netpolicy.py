@@ -11,8 +11,8 @@ import socket
 
 import pytest
 
-from toolregistry import _netpolicy
-from toolregistry._netpolicy import (
+from toolregistry.transport import _netpolicy
+from toolregistry.transport._netpolicy import (
     PrivateAddressError,
     UnsafeAddressError,
     clear_address_cache,
@@ -408,7 +408,7 @@ class TestPublicModule:
     """``toolregistry.netpolicy`` is the public name for the policy."""
 
     def test_public_names_are_the_compatibility_names(self):
-        from toolregistry import _netpolicy, netpolicy
+        from toolregistry.transport import _netpolicy, netpolicy
 
         assert netpolicy.validate_outbound_url is _netpolicy.validate_outbound_url
         assert (

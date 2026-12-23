@@ -7,11 +7,11 @@ import dataclasses
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Literal
 
-from .._validation import HINT_METADATA_FIELDS, validate_metadata_field
+from ..tools.validation import HINT_METADATA_FIELDS, validate_metadata_field
 from ..events import ChangeEvent, ChangeEventType
 
 if TYPE_CHECKING:
-    from ..tool import Tool, ToolTag
+    from ..tools.tool import Tool, ToolTag
 
 
 class EnableDisableMixin:

@@ -15,7 +15,7 @@ from collections.abc import Iterator
 
 __all__ = ["warn_at_user_frame"]
 
-_PACKAGE_ROOT = Path(__file__).resolve().parent
+_PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 _STDLIB_ROOT = Path(sysconfig.get_paths()["stdlib"]).resolve()
 
 

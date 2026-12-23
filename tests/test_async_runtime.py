@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from toolregistry._async_runtime import AsyncRuntime
+from toolregistry.executor.async_runtime import AsyncRuntime
 
 
 @pytest.fixture(autouse=True)

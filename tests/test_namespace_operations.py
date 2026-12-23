@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from toolregistry import ToolRegistry
-from toolregistry._names import (
+from toolregistry.tools.names import (
     is_in_namespace,
     namespace_prefix,
     strip_namespace,

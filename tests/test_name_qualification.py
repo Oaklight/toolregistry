@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from toolregistry import ToolRegistry
-from toolregistry._names import qualified_tool_name
+from toolregistry.tools.names import qualified_tool_name
 from toolregistry.tool import Tool
 
 

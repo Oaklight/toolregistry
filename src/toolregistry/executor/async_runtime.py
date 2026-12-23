@@ -8,7 +8,7 @@ sources are registered sequentially.
 
 Usage::
 
-    from toolregistry._async_runtime import AsyncRuntime
+    from toolregistry.executor.async_runtime import AsyncRuntime
 
     result = AsyncRuntime.run_sync(some_coroutine())
 """
@@ -86,7 +86,7 @@ class AsyncRuntime:
         loop = cls.get_loop()
         # Carry the synchronous caller's location into the coroutine so
         # warnings emitted on the loop thread still point at the user.
-        from ._warnings import capture_sync_caller
+        from .._internal.warnings import capture_sync_caller
 
         with capture_sync_caller():
             return asyncio.run_coroutine_threadsafe(coro, loop).result()

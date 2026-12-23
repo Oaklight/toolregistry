@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal, TypeVar
 
-from ._validation import HINT_METADATA_FIELDS, validate_metadata_field
+from .validation import HINT_METADATA_FIELDS, validate_metadata_field
 
 
 #: Types whose values cannot be mutated, so a copy may share them safely.

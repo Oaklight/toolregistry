@@ -7,7 +7,7 @@ from collections.abc import Callable
 
 from dataclasses import dataclass, field
 
-from ..tool import Tool
+from ..tools.tool import Tool
 from .handler import AsyncPermissionHandler, PermissionHandler
 from .types import PermissionResult
 

@@ -16,9 +16,9 @@ from typing import Any
 
 import pytest
 
-import toolregistry._netpolicy as netpolicy
+import toolregistry.transport._netpolicy as netpolicy
 import toolregistry.integrations.mcp.client as mcp_client
-from toolregistry._netpolicy import UnsafeAddressError, clear_address_cache
+from toolregistry.transport._netpolicy import UnsafeAddressError, clear_address_cache
 from toolregistry.integrations.mcp.client import MCPClient, _to_stdio_params
 
 # Path to the lightweight test MCP server script

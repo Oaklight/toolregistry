@@ -1,8 +1,9 @@
 """Shared helpers kept as the compatibility surface.
 
 The implementations live next to their concern: tool-name rules in
-:mod:`toolregistry._names`, HTTP client glue in :mod:`toolregistry._http`, and
-result encoding in :mod:`toolregistry._serialisation`.  Every name this
+:mod:`toolregistry.tools.names`, HTTP client glue in
+:mod:`toolregistry.transport.http`, and result encoding in
+:mod:`toolregistry.executor.serialisation`.  Every name this
 module exported before the split is still importable here, so downstream
 packages and existing documentation keep working.
 """
@@ -15,7 +16,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from ._http import (
+from .transport.http import (
     DEFAULT_MAX_TOOL_RESPONSE_BYTES,
     HttpClientConfig,
     HttpxClientConfig,
@@ -29,13 +30,13 @@ from ._http import (
     _join_base_url_path,
     redact_url_userinfo,
 )
-from ._names import (
+from .tools.names import (
     ToolNameFilter,
     _as_pattern_list,
     _name_spellings,
     normalize_tool_name,
 )
-from ._serialisation import (
+from .executor.serialisation import (
     ToolResultJSONEncoder,
     _STR_LIKE_SCALARS,
     _copy_into,

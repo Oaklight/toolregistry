@@ -434,7 +434,7 @@ class TestToolRegistrySyncMCPIntegration:
         registering two MCP sources sequentially would fail because
         the first loop.close() poisoned anyio's process-level state.
         """
-        from toolregistry._async_runtime import AsyncRuntime
+        from toolregistry.executor.async_runtime import AsyncRuntime
 
         config = {
             "command": sys.executable,

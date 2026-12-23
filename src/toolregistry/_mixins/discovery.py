@@ -18,7 +18,7 @@ from ..llm.discovery import (
 )
 
 if TYPE_CHECKING:
-    from ..tool import Tool
+    from ..tools.tool import Tool
     from ..tool_registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -197,7 +197,7 @@ class DiscoveryMixin:
         max_df_ratio: float | None = None,
     ) -> ToolDiscoveryTool:
         """Register the two discovery tools and start following changes."""
-        from ..tool import Tool, ToolMetadata
+        from ..tools.tool import Tool, ToolMetadata
 
         if self._tool_discovery is not None:
             _warn_if_discovery_options_differ(

@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 
 if TYPE_CHECKING:
-    from .tool import Tool
+    from .tools.tool import Tool
     from .tool_registry import ToolRegistry
 
 

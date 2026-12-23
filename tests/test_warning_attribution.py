@@ -15,7 +15,7 @@ import threading
 import warnings
 from pathlib import Path
 
-from toolregistry._async_runtime import AsyncRuntime
+from toolregistry.executor.async_runtime import AsyncRuntime
 from toolregistry.utils import ToolNameFilter
 
 
@@ -75,7 +75,7 @@ SCRIPT = textwrap.dedent(
     """
     import warnings
 
-    from toolregistry._async_runtime import AsyncRuntime
+    from toolregistry.executor.async_runtime import AsyncRuntime
     from toolregistry.utils import ToolNameFilter
 
 

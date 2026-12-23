@@ -24,8 +24,8 @@ else:  # pragma: no cover - Python 3.10
     from typing_extensions import NotRequired, Required, TypedDict
 
 from toolregistry import Tool, ToolMetadata, ToolRegistry
-from toolregistry import _output_schema as output_schema
-from toolregistry._output_schema import _inline_refs, derive_output_schema
+from toolregistry.tools import output_schema
+from toolregistry.tools.output_schema import _inline_refs, derive_output_schema
 
 
 class Priority(Enum):

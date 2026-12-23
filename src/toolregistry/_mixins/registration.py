@@ -10,10 +10,10 @@ from contextlib import AbstractContextManager
 from collections.abc import Callable, Mapping
 
 from ..events import ChangeEvent, ChangeEventType
-from .._names import NameSeparator
-from ..tool import Tool
+from ..tools.names import NameSeparator
+from ..tools.tool import Tool
 from ..utils import normalize_tool_name
-from .._warnings import warn_at_user_frame
+from .._internal.warnings import warn_at_user_frame
 from .integration_registration import IntegrationRegistrationMixin
 
 _MISSING = object()

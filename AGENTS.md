@@ -41,58 +41,69 @@ ToolRegistry is organized around a central `ToolRegistry` class composed of
 
 Key standalone modules:
 
-| Module | Purpose |
-|--------|---------|
-| `tool.py` | `Tool` and re-exports of metadata/schema helpers |
-| `_tool_metadata.py` | `ToolMetadata`, `ToolTag`, `tool_metadata`, `copy_tool_metadata` |
-| `tool_schema.py` | Provider schema transformations and null-branch helpers |
+| Module / package | Purpose |
+|------------------|---------|
+| `tools/` | `Tool`, metadata, schema transforms, output-schema derivation, wrapper base classes, name rules, validation, parameter models, schema diff |
+| `executor/` | Thread/process backends plus the async runtime, result serialization, result store, and execution log |
+| `transport/` | Base-URL HTTP clients and `HttpClientConfig`, plus the outbound address policy |
+| `_internal/` | Cross-cutting warning attribution helper |
 | `tool_registry.py` | `ToolRegistry` (composes the 11 direct mixins) |
-| `result_store.py` | `ResultStore`, result scopes, and persistence constants |
-| `tool_wrapper.py` | Tool wrapper base classes |
-| `parameter_models.py` | JSON Schema generation from Python signatures |
-| `schema_diff.py` | Compatible/breaking classification of schema changes |
 | `events.py` | ChangeEvent types |
 | `errors.py` | Validation and schema error types |
-| `netpolicy.py` | Public outbound address policy (`_netpolicy.py` implements it) |
+| `utils.py` | Compatibility surface for tool-name, HTTP, and result-encoding helpers |
 | `skills/` | Agent Skills store, discovery, progressive disclosure, tool exposure |
-| `_names.py` | Tool-name normalization, namespace rules, registration filter |
-| `_http.py` | Base-URL HTTP clients and `HttpClientConfig` |
-| `_serialisation.py` | Tool-result JSON encoding |
-| `_validation.py` | Shared metadata field validation |
-| `_async_runtime.py` | Persistent event loop for sync→async bridging |
-| `_warnings.py` | Warning attribution to the caller's frame |
 | `llm/` | Tool discovery, result truncation, provider tool calls, Rosetta bridge |
 | `runtimes/` | PTC (Programmatic Tool Calling) bridge |
-| `execution_log.py` | Execution log records and warning capture (kept in core) |
-| `executor/` | Thread/process pool execution backends |
 | `permissions/` | Policy engine, handler protocol, built-in rules |
 | `config/` | Declarative JSONC/YAML config loader |
 | `integrations/` | Native, MCP, OpenAPI, LangChain integration packages |
+| `tool.py`, `parameter_models.py`, `schema_diff.py`, `tool_wrapper.py`, `netpolicy.py` | Deprecated compatibility aliases for public implementation modules present in v0.21.0; each emits `DeprecationWarning` and is scheduled for removal in 0.23 |
 
 ## Repository layout
 
 ```
 src/toolregistry/
 ├── __init__.py              # Exports, __version__
-├── tool.py                  # Tool, ToolMetadata, ToolTag
 ├── tool_registry.py         # ToolRegistry (composes 11 direct mixins)
-├── tool_wrapper.py          # Tool wrapper base classes
-├── parameter_models.py      # JSON Schema from signatures
-├── schema_diff.py           # Schema compatibility classification
 ├── events.py                # ChangeEvent types
 ├── errors.py                # Validation and schema errors
-├── netpolicy.py             # Public outbound address policy
-├── utils.py                 # Compatibility surface (re-exports the helpers below)
-├── _names.py                # Tool-name rules + registration filter
-├── _http.py                 # Base-URL HTTP clients and config
-├── _serialisation.py        # Tool-result JSON encoding
-├── _validation.py           # Shared metadata field validation
-├── _tool_metadata.py        # Tool metadata model and declaration helpers
-├── tool_schema.py           # Provider schema transformations
-├── result_store.py          # Persisted result store and owner scopes
-├── _async_runtime.py        # Sync→async bridge event loop
-├── _warnings.py             # Caller-attributed warnings
-├── _netpolicy.py            # Outbound address policy implementation
+├── utils.py                 # Compatibility surface for moved helpers
+├── tool.py                  # Deprecated alias -> tools/tool.py (removed in 0.23)
+├── parameter_models.py      # Deprecated alias -> tools/parameter_models.py (removed in 0.23)
+├── schema_diff.py           # Deprecated alias -> tools/schema_diff.py (removed in 0.23)
+├── tool_wrapper.py          # Deprecated alias -> tools/wrapper.py (removed in 0.23)
+├── netpolicy.py             # Deprecated alias -> transport/netpolicy.py (removed in 0.23)
+├── tools/                   # Tool model, metadata, schemas, names, validation
+│   ├── __init__.py
+│   ├── tool.py
+│   ├── metadata.py
+│   ├── schema.py
+│   ├── output_schema.py
+│   ├── wrapper.py
+│   ├── names.py
+│   ├── validation.py
+│   ├── parameter_models.py
+│   └── schema_diff.py
+├── executor/                # Execution backends and execution support
+│   ├── __init__.py
+│   ├── async_runtime.py
+│   ├── serialisation.py
+│   ├── result_store.py
+│   ├── execution_log.py
+│   ├── _helpers.py
+│   ├── _inline_backend.py
+│   ├── _process_backend.py
+│   ├── _protocol.py
+│   ├── _thread_backend.py
+│   └── _types.py
+├── transport/               # HTTP transport and outbound policy
+│   ├── __init__.py
+│   ├── http.py
+│   ├── netpolicy.py
+│   └── _netpolicy.py
+├── _internal/               # Cross-cutting internal helpers
+│   ├── __init__.py
+│   └── warnings.py
 ├── skills/                  # Agent Skills store and tool exposure
 │   ├── _discovery.py        # Skill root scanning and frontmatter parsing
 │   ├── _store.py            # Store, selection, safe resources
@@ -100,8 +111,6 @@ src/toolregistry/
 ├── _mixins/                 # ToolRegistry composition mixins (see Architecture)
 ├── llm/                     # Discovery, truncation, tool calls, Rosetta bridge
 ├── runtimes/                # PTC (Programmatic Tool Calling) bridge
-├── execution_log.py         # Call history and warning capture
-├── executor/                # Pluggable execution backends
 ├── permissions/             # Policy engine + built-in rules
 ├── config/                  # JSONC/YAML config loader
 ├── integrations/            # MCP, OpenAPI, LangChain, native
