@@ -16,6 +16,10 @@ hide:
 
 ## [Unreleased]
 
+### 修复
+
+- **移动后的模块保留旧导入路径**：`toolregistry.execution_log` 与 `toolregistry.result_store` 仍可导入，作为指向 `toolregistry.executor.execution_log` 与 `toolregistry.executor.result_store` 的弃用别名，直到 0.23 移除。按 0.21 写法导入的下游代码继续可用；别名会发出 `DeprecationWarning`。参见[迁移指南](migration.md)。
+
 ### 新增
 
 - **PTC 跟进 codecell 0.4.1**：`ptc` extra 要求 `codecell>=0.4.1,<0.5.0`。codecell 0.4.1 是一个补丁版本，把包改为 `src/` 布局，并将内部模块归入 `deps`、`runtime` 与 `ipc`；公开 API 与 PTC 桥接层不变，因此 toolregistry 无需改代码。参见[程序化工具调用](usage/programmatic_tool_calling.md)。
