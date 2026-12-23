@@ -498,3 +498,29 @@ def test_admin_dependencies_are_public():
     from toolregistry.integrations.openapi.integration import _operation_id
 
     assert _operation_id is openapi.operation_id
+
+
+@pytest.mark.parametrize(
+    ("alias", "target", "attribute"),
+    [
+        (
+            "toolregistry.execution_log",
+            "toolregistry.executor.execution_log",
+            "warning_collector",
+        ),
+        (
+            "toolregistry.result_store",
+            "toolregistry.executor.result_store",
+            "ResultStore",
+        ),
+    ],
+)
+def test_moved_module_keeps_a_deprecated_alias(alias, target, attribute):
+    """Modules moved in 0.22 stay importable through 0.23."""
+    importlib.reload(importlib.import_module(target))
+    with pytest.warns(DeprecationWarning, match="removed in 0.23"):
+        module = importlib.import_module(alias)
+    assert getattr(module, attribute) is getattr(
+        importlib.import_module(target), attribute
+    )
+    assert module.__name__ == target
