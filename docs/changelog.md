@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-23
+
 ### Fixed
 
 - **Moved modules keep their old import paths**: `toolregistry.execution_log` and `toolregistry.result_store` stay importable as deprecated aliases to `toolregistry.executor.execution_log` and `toolregistry.executor.result_store` until 0.23. Downstream code written against 0.21 imports keeps working; the aliases emit a `DeprecationWarning`. See [Migration](migration.md).
