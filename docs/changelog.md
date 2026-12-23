@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Moved modules keep their old import paths**: `toolregistry.execution_log` and `toolregistry.result_store` stay importable as deprecated aliases to `toolregistry.executor.execution_log` and `toolregistry.executor.result_store` until 0.23. Downstream code written against 0.21 imports keeps working; the aliases emit a `DeprecationWarning`. See [Migration](migration.md).
+
 ### Added
 
 - **PTC follows codecell 0.4.1**: the `ptc` extra requires `codecell>=0.4.1,<0.5.0`. codecell 0.4.1 is a patch release that moves the package to a `src/` layout and groups its internal modules under `deps`, `runtime`, and `ipc`; the public API and the PTC bridge are unchanged, so no toolregistry code changes. See [Programmatic Tool Calling](usage/programmatic_tool_calling.md).
