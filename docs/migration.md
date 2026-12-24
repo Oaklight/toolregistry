@@ -2,6 +2,29 @@
 
 本指南涵盖 ToolRegistry 主要版本之间的破坏性变更和迁移步骤。
 
+## 0.22.x：内置 MCP 客户端
+
+MCP 客户端不再使用官方 `mcp` SDK 和 `httpx`。
+
+| 之前 | 现在 |
+|------|------|
+| `pip install toolregistry[mcp]` 会安装 `mcp` 和 `httpx` | `[mcp]` 为空 extra，不安装任何额外依赖 |
+| `mcp` v1 下 `ws://` / `wss://` 可用 | 抛出 `UnsupportedTransportError`，请改用 Streamable HTTP 或 SSE |
+| `MCPClient.list_tools()` 返回 `mcp.types.Tool` | 返回内置 `Tool` 数据类（`input_schema`，而非 `inputSchema`） |
+| `call_tool()` 返回 `mcp.types.CallToolResult` | 返回内置 `CallToolResult`（`is_error`、`structured_content`、`ContentBlock`） |
+| `MCPClient.session` 为 SDK `ClientSession` | 为内置客户端 |
+
+如果代码需要 SDK 对象，请安装 `toolregistry[mcp-sdk]` 并在边界处转换：
+
+```python
+from toolregistry.integrations.mcp.sdk_compat import to_sdk_result, to_sdk_tool
+
+sdk_tool = to_sdk_tool(vendored_tool)
+sdk_result = to_sdk_result(vendored_result)
+```
+
+把 SDK 对象传给 `MCPTool.from_tool_json` 或结果后处理无需转换。即使安装了该 extra，后端依然是内置客户端。
+
 ## 0.20.0
 
 本版本改变了出站请求策略、规范抓取方式与响应大小上限。含前后对比代码的分步指南单独成页：

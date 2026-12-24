@@ -16,6 +16,11 @@ hide:
 
 ## [Unreleased]
 
+### 新增
+
+- **`mcp-sdk` extra**：`pip install toolregistry[mcp-sdk]` 安装官方 `mcp` SDK（`mcp>=1.24.0,<3`）。MCP 客户端后端始终是内置的 zerodep 模块；该 extra 仅启用 `toolregistry.integrations.mcp.sdk_compat` 中的 SDK 对象转换（`to_sdk_tool`、`to_sdk_result`）。`mcp` extra 仍为空。
+- **接受 SDK 对象**：`MCPTool.from_tool_json` 与结果后处理接受官方 SDK 的 `Tool`、`CallToolResult` 对象（以及映射），基于 SDK 类型编写的代码可继续使用。
+
 ### 变更
 
 - **MCP 客户端内置**：MCP 客户端侧改用内置的 zerodep `mcp` 模块（stdio、Streamable HTTP、旧版 HTTP+SSE）。`pip install toolregistry[mcp]` 不再安装官方 `mcp` SDK 和 `httpx`，`mcp` extra 为空。公共 API、出站地址策略、重定向加固、持久连接、超时和同步包装保持不变。`toolregistry-server` 的服务端仍使用官方 SDK。
