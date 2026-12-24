@@ -190,3 +190,22 @@ def test_cancel_completed_context_tool():
         assert handle.cancel() is False
     finally:
         backend.shutdown()
+
+
+def test_concurrent_first_submit_uses_one_pool():
+    from concurrent.futures import ThreadPoolExecutor
+
+    backend = ThreadBackend(max_workers=2)
+    barrier = threading.Barrier(8)
+
+    def submit():
+        barrier.wait(timeout=5)
+        return backend.submit(lambda: 1, {}).result(timeout=5), backend._pool
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as callers:
+            results = list(callers.map(lambda _: submit(), range(8)))
+        assert all(value == 1 for value, _ in results)
+        assert len({id(pool) for _, pool in results}) == 1
+    finally:
+        backend.shutdown()

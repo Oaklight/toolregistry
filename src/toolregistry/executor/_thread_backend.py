@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
@@ -102,6 +103,7 @@ class ThreadBackend:
         # Created on first submit: a registry that never executes anything
         # should not own an executor (and its threads).
         self._pool: ThreadPoolExecutor | None = None
+        self._lock = threading.RLock()
 
     def _get_pool(self) -> ThreadPoolExecutor:
         """Return the lazily created thread pool."""
@@ -139,7 +141,8 @@ class ThreadBackend:
             ctx = ctx or ExecutionContext()
             kwargs = {**kwargs, "_ctx": ctx}
 
-        future = self._get_pool().submit(fn, **kwargs)
+        with self._lock:
+            future = self._get_pool().submit(fn, **kwargs)
         return ThreadExecutionHandle(future, exec_id, ctx, timeout)
 
     def shutdown(self, wait: bool = True) -> None:
@@ -148,10 +151,10 @@ class ThreadBackend:
         ``wait=False`` abandons queued work and returns immediately;
         ``wait=True`` drains in-flight and queued work.
         """
-        if self._pool is None:
-            return
-        self._pool.shutdown(wait=wait, cancel_futures=not wait)
-        self._pool = None
+        with self._lock:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.shutdown(wait=wait, cancel_futures=not wait)
 
 
 def _consume_waiter_exception(future: asyncio.Future) -> None:
