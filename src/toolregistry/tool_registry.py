@@ -247,6 +247,7 @@ class ToolRegistry(
         if result_scope_provider is not None and not callable(result_scope_provider):
             raise TypeError("result_scope_provider must be callable or None")
         self.name = name
+        self._resident_bindings: dict[int, tuple[Any, str, str]] = {}
         self._owns_engine = engine is None
         self._engine = engine if engine is not None else ExecutionEngine()
         self._thread_backend = self._engine.thread_backend
@@ -580,8 +581,7 @@ class ToolRegistry(
         configuration on the backend.
         """
         if self._owns_engine:
-            self._thread_backend.shutdown(wait=wait)
-            self._process_backend.shutdown(wait=wait)
+            self._engine.shutdown(wait=wait)
 
     async def __aenter__(self) -> "ToolRegistry":
         return self

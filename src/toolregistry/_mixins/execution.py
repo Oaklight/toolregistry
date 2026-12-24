@@ -96,6 +96,7 @@ class ExecutionMixin:
     """Mixin providing single-tool invocation and result finalization."""
 
     if TYPE_CHECKING:
+        _resident_bindings: dict[int, tuple[Any, str, str]]
         _engine: ExecutionEngine
         _thread_backend: ExecutionBackend
         _process_backend: ExecutionBackend
@@ -154,6 +155,44 @@ class ExecutionMixin:
     def _clean_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
         """Drop the synthetic ``toolcall_reason`` key before execution."""
         return {k: v for k, v in kwargs.items() if k != "toolcall_reason"}
+
+    def _bind_resident_group(self, group_id: str, names: list[str]) -> None:
+        """Bind a fixed snapshot of registered tools to a resident group."""
+        tools = {}
+        for name in names:
+            tool = self.get_tool(name)
+            if tool is None:
+                raise KeyError(name)
+            if getattr(tool.metadata, "natural_backend", None) == "inline":
+                raise ValueError(f"Inline tool cannot be resident: {name}")
+            tools[name] = tool
+        self._engine._register_worker_group(
+            group_id, {name: _tool_submit_fn(tool) for name, tool in tools.items()}
+        )
+        for name, tool in tools.items():
+            self._resident_bindings[id(tool)] = (tool, group_id, name)
+
+    def _unbind_resident_group(self, group_id: str, *, wait: bool = True) -> None:
+        self._engine._remove_worker_group(group_id, wait=wait)
+        for key, binding in list(self._resident_bindings.items()):
+            if binding[1] == group_id:
+                del self._resident_bindings[key]
+
+    def _submission_for(
+        self, tool: Tool, *, use_async: bool = False
+    ) -> Callable[..., Any]:
+        fn = _tool_submit_fn(tool, use_async=use_async)
+        binding = getattr(self, "_resident_bindings", {}).get(id(tool))
+        if binding is not None and binding[0] is tool:
+            group, tool_id = binding[1:]
+            setattr(
+                fn,
+                "_resident_submission",
+                lambda kwargs, **options: self._engine._submit_registered(
+                    group, tool_id, kwargs, **options
+                ),
+            )
+        return fn
 
     def _resolve_backend(
         self,
@@ -364,7 +403,7 @@ class ExecutionMixin:
             backend, submit_fn = self._builtin_read_result_submission(tool_obj)
         else:
             backend = self._resolve_backend(tool_obj, execution_mode)
-            submit_fn = _tool_submit_fn(tool_obj)
+            submit_fn = self._submission_for(tool_obj)
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
@@ -461,7 +500,7 @@ class ExecutionMixin:
             # Submit tool_obj.run so the sync path is forced regardless of
             # any ambient event loop (BaseToolWrapper.__call__ would
             # auto-select async based on a running loop).
-            submit_fn = _tool_submit_fn(tool_obj)
+            submit_fn = self._submission_for(tool_obj)
         clean_kwargs = self._clean_kwargs(kwargs)
         clean_kwargs = _with_context(
             submit_fn, clean_kwargs, backend, self._process_backend, context
@@ -625,9 +664,9 @@ class ExecutionMixin:
             # coroutine natively on the caller's loop.  Pool backends: pass
             # tool.run (sync) for execution in the worker thread/process.
             if backend is self._inline_backend:
-                submit_fn = _tool_submit_fn(tool_obj, use_async=True)
+                submit_fn = self._submission_for(tool_obj, use_async=True)
             else:
-                submit_fn = _tool_submit_fn(tool_obj)
+                submit_fn = self._submission_for(tool_obj)
         clean_kwargs = self._clean_kwargs(kwargs)
         clean_kwargs = _with_context(
             submit_fn, clean_kwargs, backend, self._process_backend, context
