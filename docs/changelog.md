@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-24
+
 ### Fixed
 
 - **`_ctx` works on every entry point**: a tool that declares `_ctx: ExecutionContext` now receives it from `invoke`, `ainvoke`, `aexecute_tool_calls` and `execute_tool_calls`. Before, only `execute_tool_calls` injected it, and the other calls failed with `Missing required field '_ctx'` because the schema listed the parameter. `_ctx` is no longer part of the published schema, and a `_ctx` value sent by a caller is dropped.
