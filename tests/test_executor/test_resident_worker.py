@@ -110,3 +110,56 @@ def test_direct_worker_shutdown_and_cancel():
             running.result(5)
     finally:
         backend.shutdown()
+
+
+def test_supervisor_deadlines_and_recovery():
+    import time
+    from toolregistry.executor._direct_ipc import _WorkerLost
+
+    engine = ExecutionEngine()
+    engine._register_worker_group(
+        "g", {"sleep": lambda secs: time.sleep(secs), "echo": lambda: 42}
+    )
+    try:
+        first = engine._submit_registered("g", "echo", {})
+        assert first.result(10) == 42
+        running = engine._submit_registered("g", "sleep", {"secs": 0.3})
+        queued = engine._submit_registered("g", "echo", {}, queue_timeout=0.01)
+        with pytest.raises(TimeoutError):
+            running.result(0.01)
+        assert running.result(5) is None
+        with pytest.raises(TimeoutError, match="queue deadline"):
+            queued.result(5)
+        expired = engine._submit_registered(
+            "g", "sleep", {"secs": 10}, execution_timeout=0.1
+        )
+        with pytest.raises(TimeoutError, match="execution deadline"):
+            expired.result(5)
+        assert engine._submit_registered("g", "echo", {}).result(5) == 42
+        running = engine._submit_registered("g", "sleep", {"secs": 10})
+        until = time.monotonic() + 5
+        while not running._future.running() and time.monotonic() < until:
+            time.sleep(0.001)
+        assert running._hard_cancel()
+        with pytest.raises(_WorkerLost):
+            running.result(5)
+        assert engine._submit_registered("g", "echo", {}).result(5) == 42
+    finally:
+        engine.shutdown(wait=False)
+
+
+def test_supervisor_backpressure():
+    import time
+    from toolregistry.executor._direct_ipc import _QueueFull
+
+    engine = ExecutionEngine()
+    engine._register_worker_group("g", {"sleep": lambda secs: time.sleep(secs)})
+    try:
+        handles = [
+            engine._submit_registered("g", "sleep", {"secs": 10}) for _ in range(256)
+        ]
+        with pytest.raises(_QueueFull):
+            engine._submit_registered("g", "sleep", {"secs": 10})
+        assert handles[-1].cancel()
+    finally:
+        engine.shutdown(wait=False)

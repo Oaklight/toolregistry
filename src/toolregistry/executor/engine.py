@@ -7,7 +7,7 @@ from ._protocol import ExecutionBackend, ExecutionHandle
 from ._inline_backend import InlineBackend
 from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 from ._thread_backend import ThreadBackend
-from ._resident_worker import _DirectResidentWorkerBackend, _ResidentWorkerBackend
+from ._resident_worker import _DirectResidentWorkerBackend
 
 
 class ExecutionEngine:
@@ -26,7 +26,7 @@ class ExecutionEngine:
         self.thread_backend = ThreadBackend(max_workers=max_threads)
         self.process_backend = ProcessPoolBackend(max_workers=max_processes)
         self.inline_backend = InlineBackend()
-        self._resident_groups: dict[str, _ResidentWorkerBackend] = {}
+        self._resident_groups: dict[str, _DirectResidentWorkerBackend] = {}
 
     def _backend_for(self, name: str) -> ExecutionBackend:
         """Map a backend name to its backend instance."""
@@ -107,9 +107,16 @@ class ExecutionEngine:
         *,
         execution_id: str | None = None,
         timeout: float | None = None,
+        queue_timeout: float | None = None,
+        execution_timeout: float | None = None,
     ) -> ExecutionHandle:
         return self._resident_groups[group_id]._submit_registered(
-            tool_id, kwargs, execution_id=execution_id, timeout=timeout
+            tool_id,
+            kwargs,
+            execution_id=execution_id,
+            timeout=timeout,
+            queue_timeout=queue_timeout,
+            execution_timeout=execution_timeout,
         )
 
     def _remove_worker_group(self, group_id: str, *, wait: bool = True) -> None:

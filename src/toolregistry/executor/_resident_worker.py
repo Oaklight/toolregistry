@@ -84,11 +84,18 @@ class _DirectResidentWorkerBackend(_ResidentWorkerBackend):
         *,
         execution_id: str | None = None,
         timeout: float | None = None,
+        queue_timeout: float | None = None,
+        execution_timeout: float | None = None,
     ) -> ExecutionHandle:
         if tool_id not in self._tool_ids:
             raise KeyError(tool_id)
         return self._direct._submit_registered(
-            tool_id, kwargs, execution_id=execution_id, timeout=timeout
+            tool_id,
+            kwargs,
+            execution_id=execution_id,
+            timeout=timeout,
+            queue_timeout=queue_timeout,
+            execution_timeout=execution_timeout,
         )
 
     def shutdown(self, wait: bool = True) -> None:
