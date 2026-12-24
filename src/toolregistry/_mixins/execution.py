@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..events import ChangeEvent, ChangeEventType
+from ..executor._helpers import make_submit_fn, should_inject_context
 from ..llm.content_blocks import is_content_block_list
 from ..llm.tool_calls import ErrorResult, ToolCallResult
 from ..llm.truncation import (
@@ -24,11 +25,43 @@ from ..utils import encode_tool_result
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ..executor import ExecutionBackend
+    from ..executor import ExecutionBackend, ExecutionContext
     from ..llm.truncation import ResultScope, ResultStore
     from ..tools.tool import Tool
 
 logger = logging.getLogger(__name__)
+
+
+def _tool_submit_fn(tool: Tool, *, use_async: bool = False) -> Callable[..., Any]:
+    """Return the thunk a backend runs for *tool*.
+
+    The thunk calls ``Tool.run`` (or ``Tool.arun``), which validates the
+    arguments, and lets the backend inject an ``ExecutionContext`` when the
+    tool declares ``_ctx``.
+    """
+    run = tool.arun if use_async else tool.run
+    return make_submit_fn(run, should_inject_context(tool.callable))
+
+
+def _with_context(
+    submit_fn: Callable[..., Any],
+    kwargs: dict[str, Any],
+    backend: Any,
+    process_backend: Any,
+    context: ExecutionContext | None,
+) -> dict[str, Any]:
+    """Add a caller-supplied context to *kwargs* when the tool can use it.
+
+    The process backend is skipped: a context holds a ``threading.Event``
+    and cannot cross the process boundary.
+    """
+    if (
+        context is None
+        or backend is process_backend
+        or not getattr(submit_fn, "_accepts_ctx", False)
+    ):
+        return kwargs
+    return {**kwargs, "_ctx": context}
 
 
 @dataclass(frozen=True)
@@ -383,7 +416,7 @@ class ExecutionMixin:
             backend, submit_fn = self._builtin_read_result_submission(tool_obj)
         else:
             backend = self._resolve_backend(tool_obj, execution_mode)
-            submit_fn = lambda **kw: tool_obj.run(kw)  # noqa: E731
+            submit_fn = _tool_submit_fn(tool_obj)
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
@@ -430,6 +463,7 @@ class ExecutionMixin:
         *,
         invocation_id: str | None = None,
         execution_mode: Literal["thread", "process"] | None = None,
+        context: ExecutionContext | None = None,
     ) -> ToolCallResult | ErrorResult:
         """Execute a single tool and return a structured result.
 
@@ -449,6 +483,11 @@ class ExecutionMixin:
             execution_mode: Optional backend override
                 (``"thread"``/``"process"``).  Defaults to the tool's
                 natural backend (inline for most single calls).
+            context: Optional :class:`~toolregistry.ExecutionContext` the
+                caller created.  A tool that declares ``_ctx`` receives it,
+                so the caller can add progress listeners before the call
+                starts and request cancellation while it runs.  Ignored by
+                tools without ``_ctx`` and by the process backend.
 
         Returns:
             ``ToolCallResult`` on success, ``ErrorResult`` on failure.
@@ -474,8 +513,11 @@ class ExecutionMixin:
             # Submit tool_obj.run so the sync path is forced regardless of
             # any ambient event loop (BaseToolWrapper.__call__ would
             # auto-select async based on a running loop).
-            submit_fn = lambda **kw: tool_obj.run(kw)  # noqa: E731
+            submit_fn = _tool_submit_fn(tool_obj)
         clean_kwargs = self._clean_kwargs(kwargs)
+        clean_kwargs = _with_context(
+            submit_fn, clean_kwargs, backend, self._process_backend, context
+        )
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
         from ..executor.execution_log import warning_collector
@@ -587,6 +629,7 @@ class ExecutionMixin:
         *,
         invocation_id: str | None = None,
         execution_mode: Literal["thread", "process"] | None = None,
+        context: ExecutionContext | None = None,
     ) -> ToolCallResult | ErrorResult:
         """Async counterpart to :meth:`invoke`.
 
@@ -606,6 +649,8 @@ class ExecutionMixin:
             invocation_id: Optional grouping ID; auto-generated
                 (``tr_sig_``) when ``None`` and used as the result ``id``.
             execution_mode: Optional backend override.
+            context: Optional caller-owned execution context; see
+                :meth:`invoke`.
 
         Returns:
             ``ToolCallResult`` on success, ``ErrorResult`` on failure.
@@ -632,10 +677,13 @@ class ExecutionMixin:
             # coroutine natively on the caller's loop.  Pool backends: pass
             # tool.run (sync) for execution in the worker thread/process.
             if backend is self._inline_backend:
-                submit_fn = lambda **kw: tool_obj.arun(kw)  # noqa: E731
+                submit_fn = _tool_submit_fn(tool_obj, use_async=True)
             else:
-                submit_fn = lambda **kw: tool_obj.run(kw)  # noqa: E731
+                submit_fn = _tool_submit_fn(tool_obj)
         clean_kwargs = self._clean_kwargs(kwargs)
+        clean_kwargs = _with_context(
+            submit_fn, clean_kwargs, backend, self._process_backend, context
+        )
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
         from ..executor.execution_log import warning_collector

@@ -44,8 +44,11 @@ class InlineExecutionHandle(ExecutionHandle):
         kwargs: dict[str, Any],
         is_async: bool,
         timeout: float | None = None,
+        ctx: ExecutionContext | None = None,
     ) -> None:
         self._exec_id = exec_id
+        self._ctx = ctx
+        self._started = False
         self._fn: Callable[..., Any] | None = fn
         self._kwargs: dict[str, Any] | None = kwargs
         self._is_async = is_async
@@ -68,13 +71,21 @@ class InlineExecutionHandle(ExecutionHandle):
         return self._timeout
 
     def cancel(self) -> bool:
-        """Cancel before execution.
+        """Request cancellation.
 
-        Returns ``True`` if the handle was still pending and is now
-        cancelled; ``False`` if it has already been executed.
+        Before execution starts, the call is dropped and this returns
+        ``True``.  While it runs, the request is delivered through the
+        execution context (the tool must poll it) and the return value is
+        ``True`` only when the tool has a context.  After completion it
+        returns ``False``.
         """
         if self._executed:
             return False
+        if self._started:
+            if self._ctx is None:
+                return False
+            self._ctx._request_cancel()
+            return True
         self._cancelled = True
         self._fn = self._kwargs = None
         return True
@@ -166,7 +177,8 @@ class InlineExecutionHandle(ExecutionHandle):
         return self._value
 
     def on_progress(self, callback: Callable[[ProgressReport], None]) -> None:
-        pass
+        if self._ctx is not None:
+            self._ctx._add_progress_listener(callback)
 
     def _run_sync(self) -> None:
         """Drive execution synchronously.
@@ -180,6 +192,7 @@ class InlineExecutionHandle(ExecutionHandle):
         ``result_async``) to handle with the appropriate driver.
         """
         assert self._fn is not None and self._kwargs is not None
+        self._started = True
         try:
             if self._is_async:
                 self._value = asyncio.run(self._fn(**self._kwargs))
@@ -207,6 +220,7 @@ class InlineExecutionHandle(ExecutionHandle):
     async def _run_async(self, timeout: float | None = None) -> None:
         """Drive execution by awaiting the callable."""
         assert self._fn is not None and self._kwargs is not None
+        self._started = True
         try:
             self._value = await self._await_with_timeout(
                 self._fn(**self._kwargs), timeout
@@ -256,11 +270,14 @@ class InlineBackend:
         is_async = inspect.iscoroutinefunction(raw_fn)
 
         # Context injection
+        ctx: ExecutionContext | None = None
         if should_inject_context(fn):
-            ctx = ExecutionContext()
+            supplied = kwargs.get("_ctx")
+            ctx = supplied if isinstance(supplied, ExecutionContext) else None
+            ctx = ctx or ExecutionContext()
             kwargs = {**kwargs, "_ctx": ctx}
 
-        return InlineExecutionHandle(exec_id, fn, kwargs, is_async, timeout)
+        return InlineExecutionHandle(exec_id, fn, kwargs, is_async, timeout, ctx)
 
     def shutdown(self, wait: bool = True) -> None:
         pass

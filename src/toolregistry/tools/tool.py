@@ -6,6 +6,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar, TypeVar, get_type_hints
 
+from ..executor._helpers import should_inject_context
+from ..executor._types import ExecutionContext
 from .names import NameSeparator, qualify_name
 from .validation import (
     HINT_METADATA_FIELDS as HINT_METADATA_FIELDS,
@@ -434,7 +436,7 @@ class Tool:
                 )
         # Wrap bare functions so Tool.callable is always a BaseToolWrapper.
         if not isinstance(func, BaseToolWrapper):
-            param_names = list(inspect.signature(func).parameters.keys())
+            param_names = [n for n in inspect.signature(func).parameters if n != "_ctx"]
             wrapper = _FunctionToolWrapper(fn=func, name=func_name, params=param_names)
         else:
             wrapper = func
@@ -588,7 +590,12 @@ class Tool:
 
     _validate_parameters = validate_parameters  # backward compat
 
-    def run(self, parameters: dict[str, Any]) -> Any:
+    def run(
+        self,
+        parameters: dict[str, Any],
+        *,
+        ctx: ExecutionContext | None = None,
+    ) -> Any:
         """Execute tool synchronously.
 
         Delegates to ``callable.call_sync()`` which handles sync/async
@@ -596,6 +603,9 @@ class Tool:
 
         Args:
             parameters: Input parameters for the tool.
+            ctx: Optional execution context.  Passed to the tool as
+                ``_ctx`` when the tool declares that parameter (a fresh
+                context is created when omitted); otherwise ignored.
 
         Returns:
             The tool execution result.
@@ -609,11 +619,20 @@ class Tool:
             ``ToolRegistry.execute_tool_calls()``. Direct calls return raw
             results without truncation.
         """
-        parameters = {k: v for k, v in parameters.items() if k != "toolcall_reason"}
+        parameters = {
+            k: v for k, v in parameters.items() if k not in ("toolcall_reason", "_ctx")
+        }
         validated_params = self.validate_parameters(parameters)
+        if should_inject_context(self.callable):
+            validated_params["_ctx"] = ctx if ctx is not None else ExecutionContext()
         return self.callable.call_sync(**validated_params)  # ty: ignore[unresolved-attribute]
 
-    async def arun(self, parameters: dict[str, Any]) -> Any:
+    async def arun(
+        self,
+        parameters: dict[str, Any],
+        *,
+        ctx: ExecutionContext | None = None,
+    ) -> Any:
         """Execute tool asynchronously.
 
         Delegates to ``callable.call_async()`` which handles sync/async
@@ -621,6 +640,9 @@ class Tool:
 
         Args:
             parameters: Input parameters for the tool.
+            ctx: Optional execution context.  Passed to the tool as
+                ``_ctx`` when the tool declares that parameter (a fresh
+                context is created when omitted); otherwise ignored.
 
         Returns:
             The tool execution result.
@@ -634,8 +656,12 @@ class Tool:
             ``ToolRegistry.execute_tool_calls()``. Direct calls return raw
             results without truncation.
         """
-        parameters = {k: v for k, v in parameters.items() if k != "toolcall_reason"}
+        parameters = {
+            k: v for k, v in parameters.items() if k not in ("toolcall_reason", "_ctx")
+        }
         validated_params = self.validate_parameters(parameters)
+        if should_inject_context(self.callable):
+            validated_params["_ctx"] = ctx if ctx is not None else ExecutionContext()
         return await self.callable.call_async(**validated_params)  # ty: ignore[unresolved-attribute]
 
     def run_raw(self, parameters: dict[str, Any]) -> Any:
