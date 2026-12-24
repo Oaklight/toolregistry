@@ -17,7 +17,7 @@ from ..llm.tool_calls import (
     build_tool_result_messages,
     convert_tool_calls,
 )
-from .execution import _ToolError
+from .execution import _ToolError, _tool_submit_fn
 
 if TYPE_CHECKING:
     from ..executor import ExecutionBackend
@@ -241,6 +241,10 @@ class BatchExecutionMixin:
             backend = self._resolve_backend(
                 tool_obj, execution_mode, default=self._execution_mode
             )
+        if tool_obj is not None and tool_obj is not self._builtin_read_result_tool:
+            # Same thunk as invoke(): validates arguments and lets the
+            # backend hand the tool its ``_ctx``.
+            callable_func = _tool_submit_fn(tool_obj)
 
         try:
             return backend.submit(
@@ -495,9 +499,9 @@ class BatchExecutionMixin:
             # Pool: pass tool.run (sync) for worker execution.
             # Bind tool_obj as default arg to avoid closure-over-loop.
             if backend is self._inline_backend:
-                submit_fn = lambda _t=tool_obj, **kw: _t.arun(kw)  # noqa: E731
+                submit_fn = _tool_submit_fn(tool_obj, use_async=True)
             else:
-                submit_fn = lambda _t=tool_obj, **kw: _t.run(kw)  # noqa: E731
+                submit_fn = _tool_submit_fn(tool_obj)
 
         with warning_collector("toolregistry") as wc:
             try:

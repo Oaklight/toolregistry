@@ -19,6 +19,9 @@ from .._vendor.validate import (
     json_schema as _json_schema,
 )
 
+#: Name of the parameter the executor backends fill with an ``ExecutionContext``.
+_CONTEXT_PARAM = "_ctx"
+
 
 class InvalidSignature(Exception):
     """Exception raised when a function signature cannot be processed.
@@ -566,6 +569,10 @@ def _generate_parameters_model(
     has_var_keyword = False
     for param in signature.parameters.values():
         if param.name == "self":
+            continue
+        if param.name == _CONTEXT_PARAM:
+            # Injected by the executor backends, never supplied by a caller,
+            # so it must not appear in the published schema.
             continue
         if param.kind == inspect.Parameter.VAR_POSITIONAL:
             _warn_skipped_variadic_parameter(func, param)

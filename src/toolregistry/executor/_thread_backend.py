@@ -131,7 +131,9 @@ class ThreadBackend:
         # Context injection
         ctx: ExecutionContext | None = None
         if should_inject_context(fn):
-            ctx = ExecutionContext()
+            supplied = kwargs.get("_ctx")
+            ctx = supplied if isinstance(supplied, ExecutionContext) else None
+            ctx = ctx or ExecutionContext()
             kwargs = {**kwargs, "_ctx": ctx}
 
         future = self._get_pool().submit(fn, **kwargs)
