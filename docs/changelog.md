@@ -16,6 +16,8 @@ hide:
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-24
+
 ### 新增
 
 - **`mcp-sdk` extra**：`pip install toolregistry[mcp-sdk]` 安装官方 `mcp` SDK（`mcp>=1.24.0,<3`）。MCP 客户端后端始终是内置的 zerodep 模块；该 extra 仅启用 `toolregistry.integrations.mcp.sdk_compat` 中的 SDK 对象转换（`to_sdk_tool`、`to_sdk_result`）。`mcp` extra 仍为空。
