@@ -476,3 +476,31 @@ class TestToolRegistrySyncMCPIntegration:
         assert len(reg._mcp_integrations) == 0
         for c in connections:
             assert not c.is_connected
+
+
+class TestCloseDuringInFlightCall:
+    """A call that fails after close() must not reconnect (leaked server)."""
+
+    @pytest.mark.asyncio
+    async def test_failed_call_after_close_does_not_reconnect(self):
+        mgr = MCPConnectionManager({"command": "x"}, persistent=True)
+        connects: list[int] = []
+
+        class _Client:
+            is_connected = True
+
+            async def call_tool(self, name, arguments):
+                await mgr.close()
+                raise RuntimeError("transport closed")
+
+            async def __aexit__(self, *exc):
+                return None
+
+        async def fake_connect():
+            connects.append(1)
+            mgr._client = _Client()
+
+        mgr._connect = fake_connect  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError):
+            await mgr.call_tool("t", {})
+        assert connects == [1]
