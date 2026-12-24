@@ -163,3 +163,36 @@ def test_supervisor_backpressure():
         assert handles[-1].cancel()
     finally:
         engine.shutdown(wait=False)
+
+
+def test_elastic_detachment():
+    import time
+    from toolregistry.executor._direct_ipc import _QueueFull
+
+    engine = ExecutionEngine()
+    engine._register_worker_group(
+        "g",
+        {"sleep": lambda secs: time.sleep(secs), "pid": os.getpid},
+        max_detached_workers=1,
+    )
+    try:
+        pid = engine._submit_registered("g", "pid", {}).result(5)
+        long = engine._submit_registered("g", "sleep", {"secs": 2}, detached=True)
+        with pytest.raises(_QueueFull):
+            engine._submit_registered("g", "pid", {}, detached=True)
+        assert engine._submit_registered("g", "pid", {}).result(5) == pid
+        assert long.result(5) is None
+        group = engine._resident_groups["g"]._direct
+        until = time.monotonic() + 5
+        while group._detached and time.monotonic() < until:
+            time.sleep(0.01)
+        assert not group._detached
+        long = engine._submit_registered("g", "sleep", {"secs": 2}, detach_after=0.05)
+        until = time.monotonic() + 1
+        while not group._detached and time.monotonic() < until:
+            time.sleep(0.01)
+        assert group._detached
+        assert engine._submit_registered("g", "pid", {}).result(5) != pid
+        assert long.result(5) is None
+    finally:
+        engine.shutdown(wait=True)

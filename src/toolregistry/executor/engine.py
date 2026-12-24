@@ -92,11 +92,12 @@ class ExecutionEngine:
         tools: dict[str, Callable[..., Any]],
         *,
         max_workers: int = 1,
+        max_detached_workers: int = 0,
     ) -> None:
         if group_id in self._resident_groups:
             raise ValueError(f"Worker group already exists: {group_id}")
         self._resident_groups[group_id] = _DirectResidentWorkerBackend(
-            tools, max_workers
+            tools, max_workers, max_detached_workers=max_detached_workers
         )
 
     def _submit_registered(
@@ -109,6 +110,8 @@ class ExecutionEngine:
         timeout: float | None = None,
         queue_timeout: float | None = None,
         execution_timeout: float | None = None,
+        detached: bool = False,
+        detach_after: float | None = None,
     ) -> ExecutionHandle:
         return self._resident_groups[group_id]._submit_registered(
             tool_id,
@@ -117,6 +120,8 @@ class ExecutionEngine:
             timeout=timeout,
             queue_timeout=queue_timeout,
             execution_timeout=execution_timeout,
+            detached=detached,
+            detach_after=detach_after,
         )
 
     def _remove_worker_group(self, group_id: str, *, wait: bool = True) -> None:
