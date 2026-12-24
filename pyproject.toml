@@ -42,7 +42,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.24.0,<3", "httpx>=0.28.1"]
+# The MCP client is vendored (zerodep); the extra is kept as a no-op for older
+# install commands.
+mcp = []
 openapi = []
 # LangChain support is structural: no package is required.  The extra is kept
 # as a no-op for older install commands; real BaseTool compatibility is tested
@@ -68,6 +70,8 @@ test = [
     "pytest-asyncio>=0.21.0",
     "pytest-mock>=3.10.0",
     "coverage>=7.0.0",
+    # Official SDK: test-only interop server fixture (tests/_mcp_test_server.py).
+    "mcp>=1.24.0,<3",
 ]
 
 [project.urls]
@@ -88,10 +92,7 @@ python-version = "3.10"
 
 [tool.ty.src]
 include = ["src", "tests"]
-exclude = [
-    "src/toolregistry/_vendor",
-    "src/toolregistry/integrations/mcp/_compat.py",
-]
+exclude = ["src/toolregistry/_vendor"]
 
 [tool.ty.rules]
 unresolved-import = "ignore"

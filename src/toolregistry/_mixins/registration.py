@@ -732,8 +732,8 @@ def _import_mcp_integration():
         return MCPIntegration
     except ImportError:
         raise ImportError(
-            "MCP integration requires the [mcp] extra. "
-            "Install with: pip install toolregistry[mcp]"
+            "MCP integration could not be imported; the MCP client is "
+            "vendored and needs no extra. Reinstall toolregistry."
         )
 
 
