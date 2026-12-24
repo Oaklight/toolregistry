@@ -25,6 +25,10 @@ from ._protocol import ExecutionHandle
 from ._types import HandleStatus, ProgressReport
 
 
+class _CallableSerializationError(RuntimeError):
+    """Callable serialization failed before any task was submitted."""
+
+
 class UnpicklableResultError(RuntimeError):
     """A tool result (or its exception) could not cross the worker boundary.
 
@@ -395,7 +399,10 @@ class ProcessPoolBackend:
             fn = _sync_wrapper
 
         # Serialize the callable with cloudpickle
-        serialized_fn = cloudpickle.dumps(fn)
+        try:
+            serialized_fn = cloudpickle.dumps(fn)
+        except Exception as exc:
+            raise _CallableSerializationError(str(exc)) from exc
 
         with self._lock:
             if self._broken:

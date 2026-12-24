@@ -25,7 +25,7 @@ from ..utils import encode_tool_result
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ..executor import ExecutionBackend, ExecutionContext
+    from ..executor import ExecutionBackend, ExecutionContext, ExecutionEngine
     from ..llm.truncation import ResultScope, ResultStore
     from ..tools.tool import Tool
 
@@ -96,6 +96,7 @@ class ExecutionMixin:
     """Mixin providing single-tool invocation and result finalization."""
 
     if TYPE_CHECKING:
+        _engine: ExecutionEngine
         _thread_backend: ExecutionBackend
         _process_backend: ExecutionBackend
         _inline_backend: ExecutionBackend
@@ -154,14 +155,6 @@ class ExecutionMixin:
         """Drop the synthetic ``toolcall_reason`` key before execution."""
         return {k: v for k, v in kwargs.items() if k != "toolcall_reason"}
 
-    def _backend_for(self, name: str) -> ExecutionBackend:
-        """Map a backend name to its backend instance."""
-        if name == "thread":
-            return self._thread_backend
-        if name == "process":
-            return self._process_backend
-        return self._inline_backend
-
     def _resolve_backend(
         self,
         tool: Tool | None,
@@ -169,57 +162,12 @@ class ExecutionMixin:
         default: str = "inline",
         async_caller: bool = False,
     ) -> ExecutionBackend:
-        """Resolve the execution backend for a single tool.
-
-        This is the seam that decouples the calling interface from the
-        execution backend.  Resolution order:
-
-        1. Explicit caller ``execution_mode`` (``"thread"``/``"process"``).
-        2. The tool's ``metadata.natural_backend`` hint.
-        3. The *default* backend for the calling context.
-
-        When ``async_caller`` is ``False`` (the sync path), an inline
-        resolution is promoted to **thread** so that
-        ``Future.result(timeout)`` gives a real deadline.  Async callers
-        keep inline because they need the coroutine on their own loop.
-
-        Future isolation backends (e.g. a sandbox) plug in here without
-        touching ``invoke``/``ainvoke``.
-
-        Args:
-            tool: The :class:`Tool` to execute.
-            execution_mode: Optional caller override.
-            default: Backend name to use when neither an explicit mode nor
-                a ``natural_backend`` hint applies.
-            async_caller: ``True`` when called from an async entry point
-                (``ainvoke``/``aexecute_tool_calls``).
-
-        Returns:
-            An execution backend instance.
-        """
+        """Delegate routing to the shared execution engine."""
         metadata = getattr(tool, "metadata", None)
         natural = getattr(metadata, "natural_backend", None) if metadata else None
-
-        # Inline tools (MCP, OpenAPI) cannot run in a process pool — the
-        # live connection state serializes via cloudpickle but the worker
-        # process has no connection, causing a hang.  Block process even
-        # if the caller explicitly requested it.
-        if natural == "inline" and execution_mode == "process":
-            execution_mode = "thread"
-
-        if execution_mode in ("thread", "process"):
-            return self._backend_for(execution_mode)
-
-        if natural in ("inline", "thread", "process"):
-            resolved = self._backend_for(natural)
-        else:
-            resolved = self._backend_for(default)
-
-        # Sync callers cannot interrupt a blocking inline callable, so
-        # promote to thread where Future.result(timeout) works.
-        if not async_caller and resolved is self._inline_backend:
-            return self._thread_backend
-        return resolved
+        return self._engine._resolve_backend(
+            natural, execution_mode, default, async_caller
+        )
 
     def _check_tool_access(
         self,

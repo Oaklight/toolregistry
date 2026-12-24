@@ -20,7 +20,7 @@ from ..llm.tool_calls import (
 from .execution import _ToolError, _tool_submit_fn
 
 if TYPE_CHECKING:
-    from ..executor import ExecutionBackend
+    from ..executor import ExecutionBackend, ExecutionEngine
     from ..tools.tool import Tool
 
 
@@ -28,6 +28,7 @@ class BatchExecutionMixin:
     """Mixin providing batch and multi-tool call execution."""
 
     if TYPE_CHECKING:
+        _engine: ExecutionEngine
         _thread_backend: ExecutionBackend
         _process_backend: ExecutionBackend
         _execution_mode: Literal["process", "thread"]
@@ -247,32 +248,14 @@ class BatchExecutionMixin:
             callable_func = _tool_submit_fn(tool_obj)
 
         try:
-            return backend.submit(
+            return self._engine._submit_batch(
+                backend,
                 callable_func,
                 function_args,
                 execution_id=tc.id,
                 timeout=per_call_timeout,
             )
         except Exception as e:
-            # Safety net for a plain Python tool that resolved to the
-            # process backend but cannot be pickled (e.g. a closure over
-            # unpicklable state).  MCP/OpenAPI tools never reach here —
-            # they resolve to thread (sync) or inline (async) via
-            # natural_backend + async_caller promotion.
-            if backend is self._process_backend:
-                try:
-                    return self._thread_backend.submit(
-                        callable_func,
-                        function_args,
-                        execution_id=tc.id,
-                        timeout=per_call_timeout,
-                    )
-                except Exception as e2:
-                    return _ToolError(
-                        message=f"Error preparing tool call {function_name}: {e2!s}",
-                        exception_type=type(e2).__qualname__,
-                        traceback_str=tb_module.format_exc(),
-                    )
             return _ToolError(
                 message=f"Error preparing tool call {function_name}: {e!s}",
                 exception_type=type(e).__qualname__,
@@ -505,7 +488,8 @@ class BatchExecutionMixin:
 
         with warning_collector("toolregistry") as wc:
             try:
-                handle = backend.submit(
+                handle = self._engine._submit_batch(
+                    backend,
                     submit_fn,
                     clean_kwargs,
                     execution_id=tc.id,
