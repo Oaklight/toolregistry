@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-24
+
 ### Added
 
 - **`mcp-sdk` extra**: `pip install toolregistry[mcp-sdk]` installs the official `mcp` SDK (`mcp>=1.24.0,<3`). The MCP client backend is always the vendored zerodep module; the extra only enables SDK-object conversion in `toolregistry.integrations.mcp.sdk_compat` (`to_sdk_tool`, `to_sdk_result`). `mcp` stays an empty extra.
