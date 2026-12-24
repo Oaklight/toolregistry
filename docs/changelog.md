@@ -16,6 +16,8 @@ hide:
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-24
+
 ### 修复
 
 - **`_ctx` 在所有入口可用**：声明了 `_ctx: ExecutionContext` 的工具，现在通过 `invoke`、`ainvoke`、`aexecute_tool_calls` 和 `execute_tool_calls` 都能收到上下文。此前只有 `execute_tool_calls` 会注入，其他调用因 schema 列出该参数而报 `Missing required field '_ctx'`。`_ctx` 不再出现在对外 schema 中，调用方传入的 `_ctx` 值会被丢弃。
