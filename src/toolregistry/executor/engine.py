@@ -7,7 +7,7 @@ from ._protocol import ExecutionBackend, ExecutionHandle
 from ._inline_backend import InlineBackend
 from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 from ._thread_backend import ThreadBackend
-from ._resident_worker import _ResidentWorkerBackend
+from ._resident_worker import _DirectResidentWorkerBackend, _ResidentWorkerBackend
 
 
 class ExecutionEngine:
@@ -95,7 +95,9 @@ class ExecutionEngine:
     ) -> None:
         if group_id in self._resident_groups:
             raise ValueError(f"Worker group already exists: {group_id}")
-        self._resident_groups[group_id] = _ResidentWorkerBackend(tools, max_workers)
+        self._resident_groups[group_id] = _DirectResidentWorkerBackend(
+            tools, max_workers
+        )
 
     def _submit_registered(
         self,

@@ -68,3 +68,29 @@ class _ResidentWorkerBackend(ProcessPoolBackend):
             execution_id=execution_id,
             timeout=timeout,
         )
+
+
+class _DirectResidentWorkerBackend(_ResidentWorkerBackend):
+    def __init__(self, tools: dict[str, Callable[..., Any]], max_workers: int = 1):
+        super().__init__(tools, max_workers)
+        from ._direct_ipc import _DirectIPCGroup
+
+        self._direct = _DirectIPCGroup(self._serialized_tools, max_workers)
+
+    def _submit_registered(
+        self,
+        tool_id: str,
+        kwargs: dict[str, Any],
+        *,
+        execution_id: str | None = None,
+        timeout: float | None = None,
+    ) -> ExecutionHandle:
+        if tool_id not in self._tool_ids:
+            raise KeyError(tool_id)
+        return self._direct._submit_registered(
+            tool_id, kwargs, execution_id=execution_id, timeout=timeout
+        )
+
+    def shutdown(self, wait: bool = True) -> None:
+        self._direct.shutdown(wait)
+        super().shutdown(wait)
