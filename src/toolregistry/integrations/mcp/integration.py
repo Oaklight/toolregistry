@@ -20,6 +20,7 @@ from ...utils import (
 )
 from .client import MCPClient
 from .connection import MCPConnectionManager
+from .sdk_compat import normalize_result, normalize_tool
 
 
 logger = get_logger()
@@ -165,9 +166,10 @@ class MCPToolWrapper(BaseToolWrapper):
         if isinstance(result, list):
             contents = result
         else:
-            if result.is_error or not result.content:
+            normalized = normalize_result(result)
+            if normalized.is_error or not normalized.content:
                 return result
-            contents = result.content
+            contents = normalized.content
 
         _IMAGE_MIME_PREFIXES = ("image/",)
 
@@ -261,6 +263,7 @@ class MCPTool(Tool):
         Returns:
             MCPTool: A new instance of MCPTool configured with the provided parameters.
         """
+        tool_spec = normalize_tool(tool_spec)
         name = tool_spec.name
         description = tool_spec.description or ""
         input_schema = tool_spec.input_schema

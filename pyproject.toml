@@ -45,6 +45,10 @@ dependencies = [
 # The MCP client is vendored (zerodep); the extra is kept as a no-op for older
 # install commands.
 mcp = []
+# Optional official SDK: enables the SDK-object conversion helpers in
+# toolregistry.integrations.mcp.sdk_compat.  The client backend is always the
+# vendored zerodep module; installing this extra does not change it.
+mcp-sdk = ["mcp>=1.24.0,<3"]
 openapi = []
 # LangChain support is structural: no package is required.  The extra is kept
 # as a no-op for older install commands; real BaseTool compatibility is tested
