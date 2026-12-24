@@ -2,6 +2,29 @@
 
 This guide covers breaking changes and migration steps between major ToolRegistry releases.
 
+## 0.22.x: vendored MCP client
+
+The MCP client no longer uses the official `mcp` SDK or `httpx`.
+
+| Before | Now |
+|--------|-----|
+| `pip install toolregistry[mcp]` installed `mcp` and `httpx` | `[mcp]` is an empty extra; nothing extra is installed |
+| `ws://` / `wss://` sources worked on `mcp` v1 | They raise `UnsupportedTransportError`. Use Streamable HTTP or SSE |
+| `MCPClient.list_tools()` returned `mcp.types.Tool` | It returns the vendored `Tool` dataclass (`input_schema`, not `inputSchema`) |
+| `call_tool()` returned `mcp.types.CallToolResult` | It returns the vendored `CallToolResult` (`is_error`, `structured_content`, `ContentBlock`) |
+| `MCPClient.session` was an SDK `ClientSession` | It is the vendored client |
+
+If your code needs SDK objects, install `toolregistry[mcp-sdk]` and convert at the boundary:
+
+```python
+from toolregistry.integrations.mcp.sdk_compat import to_sdk_result, to_sdk_tool
+
+sdk_tool = to_sdk_tool(vendored_tool)
+sdk_result = to_sdk_result(vendored_result)
+```
+
+Passing an SDK object into `MCPTool.from_tool_json` or the result post-processing needs no conversion. The backend stays the vendored client even with the extra installed.
+
 ## 0.20.0
 
 Outbound request policy, spec fetching and response-size limits change in this

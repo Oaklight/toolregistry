@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **`mcp-sdk` extra**: `pip install toolregistry[mcp-sdk]` installs the official `mcp` SDK (`mcp>=1.24.0,<3`). The MCP client backend is always the vendored zerodep module; the extra only enables SDK-object conversion in `toolregistry.integrations.mcp.sdk_compat` (`to_sdk_tool`, `to_sdk_result`). `mcp` stays an empty extra.
+- **SDK objects are accepted**: `MCPTool.from_tool_json` and result post-processing accept official-SDK `Tool` and `CallToolResult` objects (and mappings), so code written against the SDK types keeps working.
+
 ### Changed
 
 - **MCP client is vendored**: the client side of MCP now runs on the vendored zerodep `mcp` module (stdio, Streamable HTTP, legacy HTTP+SSE). `pip install toolregistry[mcp]` no longer installs the official `mcp` SDK or `httpx`; the `mcp` extra is empty. The public API, outbound address policy, redirect hardening, persistent connections, timeouts and sync wrappers are unchanged. `toolregistry-server` still uses the official SDK for its server side.
