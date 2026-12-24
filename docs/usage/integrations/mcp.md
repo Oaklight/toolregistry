@@ -14,12 +14,17 @@ MCP 集成支持灵活的传输选项：
 - **基于 Web 的传输方式**：
     - `Streamable Http`（例如 `http://localhost:8000/mcp`）
     - `SSE`（例如 `http://localhost:8000/mcp/sse`）
-    - `WebSocket`（例如 `ws://localhost:8000/mcp`）
 - **Stdio 传输方式**：
     - 脚本文件路径（例如 `.py`、`.js`）
     - 基于配置的方式（包含 `command`、`args`、`env` 的字典）
 
-支持的输入包括 URL 字符串（`http://`、`https://`、`ws://`、`wss://`）、脚本路径（`.py`、`.js`）或字典配置。我们将在下方的[注册示例](#registration-synchronous)中进行演示。
+支持的输入包括 URL 字符串（`http://`、`https://`）、脚本路径（`.py`、`.js`）或字典配置。我们将在下方的[注册示例](#registration-synchronous)中进行演示。
+
+!!! warning "不支持 WebSocket"
+    `ws://` 和 `wss://` 源会抛出 `UnsupportedTransportError`，不会回退到官方 SDK。请改用 Streamable HTTP 或 SSE。
+
+!!! note "内置 MCP 客户端"
+    自 **`toolregistry 0.23`** 起，MCP 客户端改用内置（vendored）的 [zerodep](https://github.com/Oaklight/zerodep) `mcp` 模块，不再需要 `mcp` 或 `httpx` 包，`mcp` extra 仅作为空的兼容项保留。公共 API、出站地址策略、重定向加固、持久连接和同步包装均保持不变。
 
 !!! note "MCP 客户端解耦"
     自 **`toolregistry 0.5.0`** 起，MCP 集成使用官方 [`mcp`](https://pypi.org/project/mcp/) SDK（`mcp>=1.0.0,<2.0.0`）替代了 `fastmcp`，从而减轻了依赖负担。`transport` 参数现在接受 `Union[str, Dict[str, Any], Path]` 类型——不再接受 `ClientTransport` 和 `FastMCP` 实例。
@@ -46,7 +51,6 @@ registry = ToolRegistry()
 # Example transports for registration:
 transport = "https://mcphub.url/mcp"  # mcp streamable http
 transport = "http://localhost:8000/sse/test_group"  # mcp http+sse
-transport = "ws://localhost:8000/mcp"  # websocket
 transport = "examples/mcp_related/mcp_servers/math_server.py"  # Path to mcp server script
 transport = {
     "command": "python",

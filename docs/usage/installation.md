@@ -21,11 +21,14 @@ ToolRegistry 支持各种需要额外依赖的集成。您可以使用以下命�
 
 ### MCP 支持
 
-用于模型上下文协议 (MCP) 集成：
+MCP 客户端已内置（vendored），无需额外安装依赖：
 
 ```bash
-pip install toolregistry[mcp]
+pip install toolregistry
 ```
+
+!!! note
+    `mcp` extra 作为空的兼容项保留，`pip install toolregistry[mcp]` 依然可用，但不再安装官方 `mcp` SDK 和 `httpx`。
 
 ### OpenAPI 支持
 

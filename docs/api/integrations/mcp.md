@@ -88,7 +88,7 @@ MCP 集成实现了与 Model Context Protocol 服务器的无缝通信，使 LLM
 
 ### MCPClient
 
-基于官方 `mcp` SDK 的最小 MCP 客户端适配器。支持 stdio、SSE、可流式 HTTP 和 WebSocket 传输。
+基于内置 zerodep `mcp` 模块的最小 MCP 客户端适配器。支持 stdio、SSE 和可流式 HTTP 传输；`ws://` 和 `wss://` 会抛出 `UnsupportedTransportError`。
 
 ::: toolregistry.integrations.mcp.client.MCPClient
     options:

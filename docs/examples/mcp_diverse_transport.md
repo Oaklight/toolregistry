@@ -16,9 +16,6 @@ transport = "https://mcphub.example.com/mcp"
 # SSE transport (legacy, path ends with /sse)
 transport = "http://localhost:8000/sse/test_group"
 
-# WebSocket transport
-transport = "ws://localhost:8000/mcp"
-
 # Stdio transport via script path
 transport = "examples/mcp_related/mcp_servers/math_server.py"
 

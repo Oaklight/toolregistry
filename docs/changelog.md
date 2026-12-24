@@ -16,6 +16,16 @@ hide:
 
 ## [Unreleased]
 
+### 变更
+
+- **MCP 客户端内置**：MCP 客户端侧改用内置的 zerodep `mcp` 模块（stdio、Streamable HTTP、旧版 HTTP+SSE）。`pip install toolregistry[mcp]` 不再安装官方 `mcp` SDK 和 `httpx`，`mcp` extra 为空。公共 API、出站地址策略、重定向加固、持久连接、超时和同步包装保持不变。`toolregistry-server` 的服务端仍使用官方 SDK。
+- **破坏性变更**：`ws://` 和 `wss://` MCP 源现在抛出 `UnsupportedTransportError`，不回退到 SDK；WebSocket 支持推迟（zerodep#381）。
+- **返回类型**：`MCPClient.list_tools()` 和 `call_tool()` 现在返回内置的 `Tool` 与 `CallToolResult` 数据类，而不是 SDK 类型；`MCPClient.session` 返回内置客户端。
+
+### 移除
+
+- `mcp-compat` 工作流和 SDK v1/v2 兼容层（`integrations/mcp/_compat.py`）。
+
 ## [0.22.1] - 2026-12-24
 
 ### 修复
