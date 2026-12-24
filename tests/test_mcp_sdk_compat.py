@@ -1,5 +1,7 @@
 """SDK-object compatibility helpers (need the optional official SDK)."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from toolregistry._vendor.mcp import CallToolResult, ContentBlock, Tool
@@ -44,7 +46,9 @@ def test_sdk_tool_builds_an_mcp_tool():
         inputSchema={"type": "object", "properties": {"m": {"type": "string"}}},
     )
     assert isinstance(normalize_tool(sdk), Tool)
-    tool = MCPTool.from_tool_json(sdk, connection=object())
+    tool = MCPTool.from_tool_json(
+        sdk, connection=SimpleNamespace(transport="http://x/mcp")
+    )
     assert tool.name == "echo"
     assert tool.callable.params == ["m"]
 
