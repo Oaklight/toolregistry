@@ -104,7 +104,7 @@ __all__ = [
     "default_skill_roots",
 ]
 
-__version__ = "0.22.1"
+__version__ = "0.22.2.dev1"
 
 
 #: Names that moved to ``toolregistry_server.admin``.  Attribute access keeps
