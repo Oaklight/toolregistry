@@ -44,6 +44,7 @@ class MCPConnectionManager:
         self._allow_private_hosts = allow_private_hosts
         self._client: MCPClient | None = None
         self._lock = asyncio.Lock()
+        self._generation = 0
 
     @property
     def transport(self) -> str | dict | Path:
@@ -111,10 +112,16 @@ class MCPConnectionManager:
         """Call tool using a persistent connection with auto-reconnect."""
         async with self._lock:
             await self._ensure_connected()
+            generation = self._generation
         try:
             assert self._client is not None
             return await self._client.call_tool(name, arguments)
         except Exception:
+            if generation != self._generation:
+                # close() ran while the call was in flight (for example a
+                # timed-out sync call that is still unwinding).  Reconnecting
+                # now would start a server nobody closes.
+                raise
             logger.warning(f"MCP call to '{name}' failed, reconnecting and retrying")
             async with self._lock:
                 await self._connect()
@@ -165,6 +172,7 @@ class MCPConnectionManager:
     async def _close_client(self) -> None:
         """Close the MCP client under lock."""
         async with self._lock:
+            self._generation += 1
             if self._client is not None:
                 try:
                     await self._client.__aexit__(None, None, None)
@@ -199,3 +207,4 @@ class MCPConnectionManager:
         self._allow_private_hosts = state.get("_allow_private_hosts", False)
         self._client = None
         self._lock = asyncio.Lock()
+        self._generation = 0
