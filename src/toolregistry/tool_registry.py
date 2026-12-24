@@ -6,7 +6,12 @@ import warnings
 from typing import TYPE_CHECKING, Any, Literal
 from collections.abc import Callable
 
-from .executor import InlineBackend, ProcessPoolBackend, ThreadBackend
+from .executor import (
+    InlineBackend as InlineBackend,
+    ProcessPoolBackend as ProcessPoolBackend,
+    ThreadBackend as ThreadBackend,
+)
+from .executor.engine import ExecutionEngine
 from .tools.tool import ToolTag
 
 if TYPE_CHECKING:
@@ -117,6 +122,7 @@ class ToolRegistry(
         tool_discovery: bool = False,
         name_sep: Literal["-", "."] = "-",
         derive_output_schemas: bool = False,
+        engine: ExecutionEngine | None = None,
     ) -> None:
         """Initialize an empty ToolRegistry.
 
@@ -124,6 +130,7 @@ class ToolRegistry(
         structures for storing tools and sub-registries.
 
         Args:
+            engine: Optional shared execution engine. Its creator owns shutdown.
             name: Name of the tool registry. Defaults to a random
                 "reg_<4-char>" string. For instance, "reg_1a3c".
             default_max_result_size: Default maximum result size in characters
@@ -240,9 +247,11 @@ class ToolRegistry(
         if result_scope_provider is not None and not callable(result_scope_provider):
             raise TypeError("result_scope_provider must be callable or None")
         self.name = name
-        self._thread_backend = ThreadBackend()
-        self._process_backend = ProcessPoolBackend()
-        self._inline_backend = InlineBackend()
+        self._owns_engine = engine is None
+        self._engine = engine if engine is not None else ExecutionEngine()
+        self._thread_backend = self._engine.thread_backend
+        self._process_backend = self._engine.process_backend
+        self._inline_backend = self._engine.inline_backend
         self._execution_mode: Literal["process", "thread"] = "process"
         self._default_max_result_size = default_max_result_size
         self._default_max_result_tokens = default_max_result_tokens
@@ -570,8 +579,9 @@ class ToolRegistry(
         so the registry remains usable without losing any custom
         configuration on the backend.
         """
-        self._thread_backend.shutdown(wait=wait)
-        self._process_backend.shutdown(wait=wait)
+        if self._owns_engine:
+            self._thread_backend.shutdown(wait=wait)
+            self._process_backend.shutdown(wait=wait)
 
     async def __aenter__(self) -> "ToolRegistry":
         return self
