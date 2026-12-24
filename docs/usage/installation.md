@@ -21,11 +21,14 @@ ToolRegistry supports various integrations that require additional dependencies.
 
 ### MCP Support
 
-For Model Context Protocol (MCP) integration:
+The MCP client is built in (vendored), so no extra package is needed:
 
 ```bash
-pip install toolregistry[mcp]
+pip install toolregistry
 ```
+
+!!! note
+    The `mcp` extra is kept as an empty compatibility extra, so `pip install toolregistry[mcp]` still works. It no longer installs the official `mcp` SDK or `httpx`.
 
 ### OpenAPI Support
 

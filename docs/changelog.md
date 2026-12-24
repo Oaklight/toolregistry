@@ -16,6 +16,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **MCP client is vendored**: the client side of MCP now runs on the vendored zerodep `mcp` module (stdio, Streamable HTTP, legacy HTTP+SSE). `pip install toolregistry[mcp]` no longer installs the official `mcp` SDK or `httpx`; the `mcp` extra is empty. The public API, outbound address policy, redirect hardening, persistent connections, timeouts and sync wrappers are unchanged. `toolregistry-server` still uses the official SDK for its server side.
+- **Breaking**: `ws://` and `wss://` MCP sources now raise `UnsupportedTransportError`. There is no SDK fallback; WebSocket support is deferred (zerodep#381).
+- **Result types**: `MCPClient.list_tools()` and `call_tool()` now return the vendored `Tool` and `CallToolResult` dataclasses instead of the SDK types. `MCPClient.session` returns the vendored client.
+
+### Removed
+
+- The `mcp-compat` workflow and the SDK v1/v2 compatibility layer (`integrations/mcp/_compat.py`).
+
 ## [0.22.1] - 2026-12-24
 
 ### Fixed

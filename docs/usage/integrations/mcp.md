@@ -14,12 +14,17 @@ The MCP integration supports flexible transport options:
 - **Web-based Transports**:
   - `Streamable Http` (e.g., `http://localhost:8000/mcp`)
   - `SSE` (e.g., `http://localhost:8000/mcp/sse`)
-  - `WebSocket` (e.g., `ws://localhost:8000/mcp`)
 - **Stdio Transport**:
   - Script file paths (e.g., `.py`, `.js`)
   - Config-based setup (dict with `command`, `args`, `env`)
 
-Supported inputs include URL strings (`http://`, `https://`, `ws://`, `wss://`), script paths (`.py`, `.js`), or dict configurations. We will demonstrate in [registration example](#registration-synchronous) below.
+Supported inputs include URL strings (`http://`, `https://`), script paths (`.py`, `.js`), or dict configurations. We will demonstrate in [registration example](#registration-synchronous) below.
+
+!!! warning "WebSocket is not supported"
+    `ws://` and `wss://` sources raise `UnsupportedTransportError`. There is no fallback to the official SDK. Use Streamable HTTP or SSE instead.
+
+!!! note "Vendored MCP client"
+    Since **`toolregistry 0.23`**, the MCP client is the vendored [zerodep](https://github.com/Oaklight/zerodep) `mcp` module. It needs no `mcp` or `httpx` package, and the `mcp` extra is an empty compatibility extra. The public API, the outbound address policy, redirect hardening, persistent connections and the sync wrappers are unchanged.
 
 !!! note "MCP Client Decoupling"
     Since **`toolregistry 0.5.0`**, the MCP integration uses the official [`mcp`](https://pypi.org/project/mcp/) SDK (`mcp>=1.0.0,<2.0.0`) instead of `fastmcp`. This results in a lighter dependency footprint. The `transport` parameter now accepts `Union[str, Dict[str, Any], Path]` — `ClientTransport` and `FastMCP` instances are no longer accepted.
@@ -46,7 +51,6 @@ registry = ToolRegistry()
 # Example transports for registration:
 transport = "https://mcphub.url/mcp"  # mcp streamable http
 transport = "http://localhost:8000/sse/test_group"  # mcp http+sse
-transport = "ws://localhost:8000/mcp"  # websocket
 transport = "examples/mcp_related/mcp_servers/math_server.py"  # Path to mcp server script
 transport = {
     "command": "python",

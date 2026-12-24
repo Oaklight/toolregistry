@@ -60,7 +60,7 @@ from toolregistry.integrations.mcp.integration import MCPToolWrapper
 
 # Create wrapper for specific MCP tool
 wrapper = MCPToolWrapper(
-    transport="ws://localhost:8000",
+    transport="http://localhost:8000/mcp",
     name="mcp_calculator",
     params=["a", "b", "operation"]
 )
@@ -142,7 +142,7 @@ registry = ToolRegistry()
 mcp_integration = MCPIntegration(registry)
 
 # Register all tools from MCP server
-await mcp_integration.register_mcp_tools_async("ws://localhost:8000")
+await mcp_integration.register_mcp_tools_async("http://localhost:8000/mcp")
 
 # Tools are automatically wrapped with MCPToolWrapper
 ```
@@ -153,7 +153,6 @@ await mcp_integration.register_mcp_tools_async("ws://localhost:8000")
 from toolregistry.integrations.mcp.integration import MCPToolWrapper
 
 # Different transport types (pass URL strings or file paths directly)
-wrapper_ws = MCPToolWrapper("ws://localhost:8000", "remote_tool", params=["input"])
 wrapper_http = MCPToolWrapper("http://localhost:8000/mcp", "remote_tool", params=["input"])
 wrapper_file = MCPToolWrapper("./mcp_server.py", "local_tool", params=["input"])
 ```

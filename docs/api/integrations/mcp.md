@@ -88,7 +88,7 @@ Handles integration with MCP server for tool registration.
 
 ### MCPClient
 
-Minimal MCP client adapter over the official `mcp` SDK. Supports stdio, SSE, streamable-http, and websocket transports.
+Minimal MCP client adapter over the vendored zerodep `mcp` module. Supports stdio, SSE and streamable-http transports. `ws://` and `wss://` raise `UnsupportedTransportError`.
 
 ::: toolregistry.integrations.mcp.client.MCPClient
     options:
