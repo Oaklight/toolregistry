@@ -16,6 +16,10 @@ from typing import Any
 from ..._vendor.mcp import CallToolResult, MCPProtocolError, Tool
 
 
+#: Top-level packages that define official-SDK types (v1: ``mcp``; v2: ``mcp_types``).
+_SDK_PACKAGES = ("mcp", "mcp_types")
+
+
 def _require_sdk() -> Any:
     try:
         import mcp.types as sdk_types
@@ -46,7 +50,7 @@ def _is_convertible(obj: Any) -> bool:
     Anything else (mocks, test doubles, other duck-typed objects) passes
     through, even if it happens to define ``to_dict`` or ``model_dump``.
     """
-    return isinstance(obj, dict) or type(obj).__module__.split(".")[0] == "mcp"
+    return isinstance(obj, dict) or type(obj).__module__.split(".")[0] in _SDK_PACKAGES
 
 
 def normalize_tool(obj: Any) -> Tool:
