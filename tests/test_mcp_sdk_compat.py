@@ -66,3 +66,15 @@ def test_duck_typed_objects_pass_through():
     obj = object()
     assert normalize_result(obj) is obj
     assert normalize_tool(obj) is obj
+
+
+def test_mocks_and_malformed_inputs_pass_through():
+    from unittest.mock import MagicMock
+
+    mock = MagicMock()
+    assert normalize_result(mock) is mock
+    assert normalize_tool(mock) is mock
+    bad = {"content": "x"}
+    assert normalize_result(bad) is bad
+    nameless = {"inputSchema": {}}
+    assert normalize_tool(nameless) is nameless
