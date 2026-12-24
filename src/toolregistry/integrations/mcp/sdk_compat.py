@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..._vendor.mcp import CallToolResult, Tool
+from ..._vendor.mcp import CallToolResult, MCPProtocolError, Tool
 
 
 def _require_sdk() -> Any:
@@ -41,9 +41,12 @@ def _wire(obj: Any) -> dict[str, Any]:
 
 
 def _is_convertible(obj: Any) -> bool:
-    return isinstance(obj, dict) or any(
-        callable(getattr(obj, name, None)) for name in ("to_dict", "model_dump")
-    )
+    """Only mappings and official-SDK objects are converted.
+
+    Anything else (mocks, test doubles, other duck-typed objects) passes
+    through, even if it happens to define ``to_dict`` or ``model_dump``.
+    """
+    return isinstance(obj, dict) or type(obj).__module__.split(".")[0] == "mcp"
 
 
 def normalize_tool(obj: Any) -> Tool:
@@ -54,7 +57,10 @@ def normalize_tool(obj: Any) -> Tool:
         # Already vendored, or a duck-typed object with ``name``,
         # ``description`` and ``input_schema`` attributes: use it unchanged.
         return obj
-    return Tool.from_dict(_wire(obj))
+    try:
+        return Tool.from_dict(_wire(obj))
+    except (MCPProtocolError, TypeError):
+        return obj
 
 
 def normalize_result(obj: Any) -> CallToolResult:
@@ -63,7 +69,10 @@ def normalize_result(obj: Any) -> CallToolResult:
     Vendored and duck-typed objects pass through unchanged."""
     if isinstance(obj, CallToolResult) or not _is_convertible(obj):
         return obj
-    return CallToolResult.from_dict(_wire(obj))
+    try:
+        return CallToolResult.from_dict(_wire(obj))
+    except (MCPProtocolError, TypeError):
+        return obj
 
 
 def to_sdk_tool(tool: Tool) -> Any:
