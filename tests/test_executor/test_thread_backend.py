@@ -176,3 +176,17 @@ class TestThreadBackend:
     def test_shutdown(self):
         backend = ThreadBackend(max_workers=1)
         backend.shutdown()  # should not raise
+
+
+def test_cancel_completed_context_tool():
+    backend = ThreadBackend()
+    try:
+
+        def work(_ctx):
+            return 42
+
+        handle = backend.submit(work, {})
+        assert handle.result() == 42
+        assert handle.cancel() is False
+    finally:
+        backend.shutdown()

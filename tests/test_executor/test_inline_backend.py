@@ -243,3 +243,30 @@ class TestInlineTimeout:
         handle = backend.submit(blocking, {}, timeout=0.05)
         # Runs to completion despite the shorter timeout.
         assert handle.result() == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_running_status_during_coroutine(wrapped):
+    import asyncio
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def work():
+        entered.set()
+        await release.wait()
+        return 42
+
+    def wrapper():
+        return work()
+
+    handle = InlineBackend().submit(wrapper if wrapped else work, {})
+    task = asyncio.create_task(handle.result_async())
+    await entered.wait()
+    try:
+        assert handle.status() == HandleStatus.RUNNING
+    finally:
+        release.set()
+        assert await task == 42
+    assert handle.status() == HandleStatus.COMPLETED

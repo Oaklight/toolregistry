@@ -275,10 +275,11 @@ class ProcessExecutionHandle(ExecutionHandle):
     async def result_async(self, timeout: float | None = None) -> Any:
         effective_timeout = timeout if timeout is not None else self._timeout
         fut = asyncio.wrap_future(self._future)
+        fut.add_done_callback(_consume_waiter_exception)
         try:
             if effective_timeout is not None:
-                return await asyncio.wait_for(fut, effective_timeout)
-            return await fut
+                return await asyncio.wait_for(asyncio.shield(fut), effective_timeout)
+            return await asyncio.shield(fut)
         except (asyncio.TimeoutError, FuturesTimeoutError) as e:
             raise TimeoutError(str(e)) from e
         except Exception as e:
@@ -405,3 +406,8 @@ class ProcessPoolBackend:
         self._pool = None
         self._pool_start_method = None
         self._external_threads_at_creation = 0
+
+
+def _consume_waiter_exception(future: asyncio.Future) -> None:
+    if not future.cancelled():
+        future.exception()

@@ -45,6 +45,8 @@ class ThreadExecutionHandle(ExecutionHandle):
         Tries to cancel the future before it starts, and signals
         cooperative cancellation via the execution context.
         """
+        if self._future.done():
+            return False
         cancelled = self._future.cancel()
         if self._ctx is not None:
             self._ctx._request_cancel()
@@ -74,10 +76,11 @@ class ThreadExecutionHandle(ExecutionHandle):
     async def result_async(self, timeout: float | None = None) -> Any:
         effective_timeout = timeout if timeout is not None else self._timeout
         fut = asyncio.wrap_future(self._future)
+        fut.add_done_callback(_consume_waiter_exception)
         try:
             if effective_timeout is not None:
-                return await asyncio.wait_for(fut, effective_timeout)
-            return await fut
+                return await asyncio.wait_for(asyncio.shield(fut), effective_timeout)
+            return await asyncio.shield(fut)
         except (asyncio.TimeoutError, FuturesTimeoutError) as e:
             raise TimeoutError(str(e)) from e
 
@@ -149,3 +152,8 @@ class ThreadBackend:
             return
         self._pool.shutdown(wait=wait, cancel_futures=not wait)
         self._pool = None
+
+
+def _consume_waiter_exception(future: asyncio.Future) -> None:
+    if not future.cancelled():
+        future.exception()

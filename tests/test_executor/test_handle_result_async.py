@@ -99,3 +99,30 @@ class TestResultAsync:
             assert elapsed < 0.35
         finally:
             backend.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_waiter", [False, True])
+async def test_waiter_abandonment_does_not_cancel_queued_work(cancel_waiter):
+    import threading
+
+    backend = ThreadBackend(max_workers=1)
+    release = threading.Event()
+    blocker = backend.submit(release.wait, {})
+    handle = backend.submit(_add, {"x": 3, "y": 4})
+    try:
+        if cancel_waiter:
+            waiter = asyncio.create_task(handle.result_async())
+            await asyncio.sleep(0)
+            waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+        else:
+            with pytest.raises(TimeoutError):
+                await handle.result_async(timeout=0.01)
+        release.set()
+        assert await handle.result_async(timeout=2) == 7
+    finally:
+        release.set()
+        blocker.result(timeout=2)
+        backend.shutdown()
