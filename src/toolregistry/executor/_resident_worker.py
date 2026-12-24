@@ -1,0 +1,70 @@
+"""Internal resident callable transport for explicit worker groups."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import multiprocessing
+import pickle
+from collections.abc import Callable
+from typing import Any
+
+import cloudpickle
+
+from ._protocol import ExecutionHandle
+from ._process_backend import ProcessPoolBackend, _CallableSerializationError
+
+
+_resident_tools: dict[str, Callable[..., Any]] = {}
+
+
+def _initialize_tools(serialized: bytes) -> None:
+    global _resident_tools
+    _resident_tools = pickle.loads(serialized)
+
+
+def _invoke_resident(tool_id: str, kwargs: dict[str, Any]) -> Any:
+    result = _resident_tools[tool_id](**kwargs)
+    if inspect.iscoroutine(result):
+        return asyncio.run(result)
+    return result
+
+
+class _ResidentWorkerBackend(ProcessPoolBackend):
+    """Fixed registration snapshot; one worker provides state affinity.
+
+    A group owns its pool generation. Registration is immutable for that
+    generation; callers replace the group to change its tool definitions.
+    """
+
+    def __init__(self, tools: dict[str, Callable[..., Any]], max_workers: int = 1):
+        super().__init__(max_workers=max_workers)
+        self._tool_ids = frozenset(tools)
+        try:
+            self._serialized_tools = cloudpickle.dumps(tools)
+        except Exception as exc:
+            raise _CallableSerializationError(str(exc)) from exc
+
+    def _start_context(self) -> multiprocessing.context.BaseContext:
+        # Never migrate a live resident group merely because parent threads grow.
+        return multiprocessing.get_context("spawn")
+
+    def _pool_initializer(self) -> tuple[Callable[..., Any], tuple[Any, ...]]:
+        return _initialize_tools, (self._serialized_tools,)
+
+    def _submit_registered(
+        self,
+        tool_id: str,
+        kwargs: dict[str, Any],
+        *,
+        execution_id: str | None = None,
+        timeout: float | None = None,
+    ) -> ExecutionHandle:
+        if tool_id not in self._tool_ids:
+            raise KeyError(tool_id)
+        return self._submit_payload(
+            _invoke_resident,
+            (tool_id, kwargs),
+            execution_id=execution_id,
+            timeout=timeout,
+        )

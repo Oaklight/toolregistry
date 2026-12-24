@@ -320,13 +320,23 @@ class ProcessPoolBackend:
         self._broken = False
         _BACKENDS.add(self)
 
+    def _pool_initializer(self) -> tuple[Callable[..., Any] | None, tuple[Any, ...]]:
+        return None, ()
+
+    def _start_context(self) -> multiprocessing.context.BaseContext:
+        return _pool_context()
+
     def _get_pool(self) -> ProcessPoolExecutor:
         """Return the lazily created process pool."""
         if self._pool is None:
             self._external_threads_at_creation = _external_thread_count()
-            ctx = _pool_context()
+            ctx = self._start_context()
+            initializer, initargs = self._pool_initializer()
             self._pool = ProcessPoolExecutor(
-                max_workers=self._max_workers, mp_context=ctx
+                max_workers=self._max_workers,
+                mp_context=ctx,
+                initializer=initializer,
+                initargs=initargs,
             )
             self._pool_start_method = ctx.get_start_method()
         return self._pool
@@ -380,6 +390,9 @@ class ProcessPoolBackend:
         execution_id: str | None = None,
         timeout: float | None = None,
     ) -> ExecutionHandle:
+        resident = getattr(fn, "_resident_submission", None)
+        if resident is not None:
+            return resident(kwargs, execution_id=execution_id, timeout=timeout)
         exec_id = execution_id or uuid.uuid4().hex
 
         # A pool created while single-threaded uses fork.  If the process has
@@ -404,18 +417,34 @@ class ProcessPoolBackend:
         except Exception as exc:
             raise _CallableSerializationError(str(exc)) from exc
 
+        return self._submit_payload(
+            _process_worker,
+            (serialized_fn, kwargs),
+            execution_id=exec_id,
+            timeout=timeout,
+        )
+
+    def _submit_payload(
+        self,
+        worker: Callable[..., Any],
+        args: tuple[Any, ...],
+        *,
+        execution_id: str | None = None,
+        timeout: float | None = None,
+    ) -> ExecutionHandle:
+        exec_id = execution_id or uuid.uuid4().hex
         with self._lock:
             if self._broken:
                 self.shutdown(wait=False)
             self._migrate_if_threaded()
             pool = self._get_pool()
             try:
-                future = pool.submit(_process_worker, serialized_fn, kwargs)
+                future = pool.submit(worker, *args)
             except BrokenProcessPool:
                 # submit rejected this new call before enqueueing it.
                 self.shutdown(wait=False)
                 pool = self._get_pool()
-                future = pool.submit(_process_worker, serialized_fn, kwargs)
+                future = pool.submit(worker, *args)
             self._outstanding += 1
         future.add_done_callback(lambda done: self._release_slot(pool, done))
         return ProcessExecutionHandle(future, exec_id, timeout)

@@ -7,6 +7,7 @@ from ._protocol import ExecutionBackend, ExecutionHandle
 from ._inline_backend import InlineBackend
 from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 from ._thread_backend import ThreadBackend
+from ._resident_worker import _ResidentWorkerBackend
 
 
 class ExecutionEngine:
@@ -25,6 +26,7 @@ class ExecutionEngine:
         self.thread_backend = ThreadBackend(max_workers=max_threads)
         self.process_backend = ProcessPoolBackend(max_workers=max_processes)
         self.inline_backend = InlineBackend()
+        self._resident_groups: dict[str, _ResidentWorkerBackend] = {}
 
     def _backend_for(self, name: str) -> ExecutionBackend:
         """Map a backend name to its backend instance."""
@@ -84,7 +86,36 @@ class ExecutionEngine:
                 fn, kwargs, execution_id=execution_id, timeout=timeout
             )
 
+    def _register_worker_group(
+        self,
+        group_id: str,
+        tools: dict[str, Callable[..., Any]],
+        *,
+        max_workers: int = 1,
+    ) -> None:
+        if group_id in self._resident_groups:
+            raise ValueError(f"Worker group already exists: {group_id}")
+        self._resident_groups[group_id] = _ResidentWorkerBackend(tools, max_workers)
+
+    def _submit_registered(
+        self,
+        group_id: str,
+        tool_id: str,
+        kwargs: dict[str, Any],
+        *,
+        execution_id: str | None = None,
+        timeout: float | None = None,
+    ) -> ExecutionHandle:
+        return self._resident_groups[group_id]._submit_registered(
+            tool_id, kwargs, execution_id=execution_id, timeout=timeout
+        )
+
+    def _remove_worker_group(self, group_id: str, *, wait: bool = True) -> None:
+        self._resident_groups.pop(group_id).shutdown(wait=wait)
+
     def shutdown(self, wait: bool = False) -> None:
         """Release pools; subsequent submissions recreate them lazily."""
         self.thread_backend.shutdown(wait=wait)
         self.process_backend.shutdown(wait=wait)
+        for group in self._resident_groups.values():
+            group.shutdown(wait=wait)
