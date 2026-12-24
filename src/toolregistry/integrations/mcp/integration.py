@@ -3,19 +3,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from mcp.types import (
-    BlobResourceContents,
-    EmbeddedResource,
-    ImageContent,
-    Implementation,
-    TextContent,
-    TextResourceContents,
-)
-from mcp.types import Tool as ToolSpec
-
+from ..._vendor.mcp import ContentBlock, Implementation
+from ..._vendor.mcp import Tool as ToolSpec
 from ..._vendor.structlog import get_logger
 from ...tools.names import NameSeparator, qualified_tool_name
-from ._compat import get_field
 from ...events import ChangeEvent, ChangeEventType, RefreshResult
 from ...tools.schema_diff import SchemaChangeKind, classify_tool_change
 from ...tools.tool import Tool, ToolMetadata
@@ -174,59 +165,59 @@ class MCPToolWrapper(BaseToolWrapper):
         if isinstance(result, list):
             contents = result
         else:
-            is_error = get_field(result, "is_error", "isError", False)
-            if is_error or not result.content:
+            if result.is_error or not result.content:
                 return result
             contents = result.content
 
         _IMAGE_MIME_PREFIXES = ("image/",)
 
-        def process_text(content: TextContent) -> dict:
+        def process_text(content: ContentBlock) -> dict:
             return {"type": "text", "text": content.text}
 
-        def process_image(content: ImageContent) -> dict:
+        def process_image(content: ContentBlock) -> dict:
             return {
                 "type": "image",
                 "source": {
                     "type": "base64",
-                    "media_type": get_field(content, "mime_type", "mimeType"),
+                    "media_type": content.mime_type,
                     "data": content.data,
                 },
             }
 
-        def process_embedded(content: EmbeddedResource) -> dict:
-            if isinstance(content.resource, TextResourceContents):
-                return {"type": "text", "text": content.resource.text}
-            elif isinstance(content.resource, BlobResourceContents):
-                mime = get_field(content.resource, "mime_type", "mimeType") or ""
+        def process_embedded(content: ContentBlock) -> dict:
+            resource = content.resource or {}
+            if "text" in resource:
+                return {"type": "text", "text": resource["text"]}
+            if "blob" in resource:
+                mime = resource.get("mimeType") or ""
+                blob = resource["blob"]
                 if mime.startswith(_IMAGE_MIME_PREFIXES):
                     return {
                         "type": "image",
                         "source": {
                             "type": "base64",
                             "media_type": mime,
-                            "data": content.resource.blob,
+                            "data": blob,
                         },
                     }
                 return {
                     "type": "text",
-                    "text": f"[Blob: {mime}, {len(content.resource.blob)} chars]",
+                    "text": f"[Blob: {mime}, {len(blob)} chars]",
                 }
             return {"type": "text", "text": str(content)}
 
-        handlers: dict[Any, Callable] = {
-            TextContent: process_text,
-            ImageContent: process_image,
-            EmbeddedResource: process_embedded,
+        handlers: dict[str, Callable] = {
+            "text": process_text,
+            "image": process_image,
+            "resource": process_embedded,
         }
 
         processed = []
         for content in contents:
-            content_type = type(content)
-            handler = handlers.get(content_type)
+            handler = handlers.get(getattr(content, "type", None))
             if handler is None:
                 raise NotImplementedError(
-                    f"No handler for content type: {content_type}"
+                    f"No handler for content type: {type(content)}"
                 )
             processed.append(handler(content))
 
@@ -272,7 +263,7 @@ class MCPTool(Tool):
         """
         name = tool_spec.name
         description = tool_spec.description or ""
-        input_schema = get_field(tool_spec, "input_schema", "inputSchema", {})
+        input_schema = tool_spec.input_schema
         if not isinstance(input_schema, dict) or input_schema.get("type") != "object":
             input_schema = {"type": "object", "properties": {}}
         else:

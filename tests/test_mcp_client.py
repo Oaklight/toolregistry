@@ -3,7 +3,8 @@
 Tests verify that MCPClient can connect to MCP servers via stdio,
 streamable-http, and SSE transports, list tools, and call tools.
 
-Requires the ``mcp`` extra: ``pip install toolregistry[mcp]``
+The client is vendored; the official ``mcp`` SDK is only the interop server
+fixture in ``_mcp_test_server.py``.
 """
 
 import asyncio
@@ -19,7 +20,11 @@ import pytest
 import toolregistry.transport._netpolicy as netpolicy
 import toolregistry.integrations.mcp.client as mcp_client
 from toolregistry.transport._netpolicy import UnsafeAddressError, clear_address_cache
-from toolregistry.integrations.mcp.client import MCPClient, _to_stdio_params
+from toolregistry.integrations.mcp.client import (
+    MCPClient,
+    UnsupportedTransportError,
+    _to_stdio_command,
+)
 
 # Path to the lightweight test MCP server script
 _SERVER_SCRIPT = str(Path(__file__).parent / "_mcp_test_server.py")
@@ -58,29 +63,29 @@ async def _wait_for_port(port: int, timeout: float = 30.0) -> None:
 # ---------------------------------------------------------------------------
 
 
-class TestToStdioParams:
-    """Tests for the _to_stdio_params helper function."""
+class TestToStdioCommand:
+    """Tests for the _to_stdio_command helper function."""
 
     def test_dict_source(self):
-        params = _to_stdio_params(
+        command, args, env = _to_stdio_command(
             {"command": "python", "args": ["-m", "server"], "env": {"K": "V"}}
         )
-        assert params.command == "python"
-        assert params.args == ["-m", "server"]
-        assert params.env == {"K": "V"}
+        assert command == "python"
+        assert args == ["-m", "server"]
+        assert env == {"K": "V"}
 
     def test_dict_source_defaults(self):
-        params = _to_stdio_params({"command": "mybin"})
-        assert params.command == "mybin"
-        assert params.args == []
-        assert params.env is None
+        command, args, env = _to_stdio_command({"command": "mybin"})
+        assert command == "mybin"
+        assert args == []
+        assert env is None
 
     def test_python_script_path(self):
-        params = _to_stdio_params("/some/server.py")
+        command, args, _ = _to_stdio_command("/some/server.py")
         # The interpreter running ToolRegistry, not whichever ``python``
         # happens to be first on PATH (#323).
-        assert params.command == sys.executable
-        assert params.args == ["/some/server.py"]
+        assert command == sys.executable
+        assert args == ["/some/server.py"]
 
     def test_python_script_ignores_path_interpreter(self, monkeypatch, tmp_path):
         """A shadowing ``python`` on PATH must not be used for .py sources."""
@@ -91,24 +96,24 @@ class TestToStdioParams:
         shadow.chmod(0o755)
         monkeypatch.setenv("PATH", f"{fake_bin}")
 
-        params = _to_stdio_params("/some/server.py")
-        assert params.command == sys.executable
+        command, _, _ = _to_stdio_command("/some/server.py")
+        assert command == sys.executable
 
     def test_python_script_falls_back_without_executable(self, monkeypatch):
         """Embedded interpreters report an empty sys.executable."""
         monkeypatch.setattr(sys, "executable", "")
-        params = _to_stdio_params("/some/server.py")
-        assert params.command == "python"
+        command, _, _ = _to_stdio_command("/some/server.py")
+        assert command == "python"
 
     def test_js_script_path(self):
-        params = _to_stdio_params(Path("/some/server.js"))
-        assert params.command == "node"
-        assert params.args == ["/some/server.js"]
+        command, args, _ = _to_stdio_command(Path("/some/server.js"))
+        assert command == "node"
+        assert args == ["/some/server.js"]
 
     def test_generic_executable(self):
-        params = _to_stdio_params("/usr/local/bin/mcp-server")
-        assert params.command == "/usr/local/bin/mcp-server"
-        assert params.args == []
+        command, args, _ = _to_stdio_command("/usr/local/bin/mcp-server")
+        assert command == "/usr/local/bin/mcp-server"
+        assert args == []
 
 
 # ---------------------------------------------------------------------------
@@ -414,107 +419,75 @@ class TestMCPClientAPI:
         assert client._headers == headers
 
 
-class _FakeStreams:
-    """Async context manager that records the transport it stands for."""
+class _FakeVendored:
+    """Stand-in for the vendored client that records how it was built."""
 
-    def __init__(self, calls: list[str], label: str) -> None:
-        self._calls = calls
-        self._label = label
+    built: list[tuple[str, str, dict[str, Any]]] = []
 
-    async def __aenter__(self):
-        self._calls.append(self._label)
-        return (object(), object())
+    def __init__(self, url=None, **kwargs):
+        type(self).built.append(("http", url, kwargs))
 
-    async def __aexit__(self, *exc):
-        return False
+    @classmethod
+    def from_sse(cls, url, **kwargs):
+        cls.built.append(("sse", url, kwargs))
+        return cls.__new__(cls)
+
+    @classmethod
+    def from_stdio(cls, command, args=None, **kwargs):
+        cls.built.append(("stdio", command, kwargs))
+        return cls.__new__(cls)
 
 
-def _stub_transport(calls: list[str], label: str):
-    def factory(*args, **kwargs):
-        return _FakeStreams(calls, label)
-
-    return factory
+@pytest.fixture
+def fake_vendored(monkeypatch):
+    _FakeVendored.built = []
+    monkeypatch.setattr(mcp_client, "_VendoredClient", _FakeVendored)
+    return _FakeVendored
 
 
 class TestOutboundAddressPolicy:
     """URL transports refuse non-public hosts before opening a connection."""
 
     @pytest.mark.asyncio
-    async def test_streamable_http_refuses_loopback_by_default(self, monkeypatch):
-        calls: list[str] = []
-        monkeypatch.setattr(
-            mcp_client,
-            "get_streamable_http_client",
-            lambda: _stub_transport(calls, "streamable"),
-        )
-
+    async def test_streamable_http_refuses_loopback_by_default(self, fake_vendored):
         client = MCPClient("http://127.0.0.1:9/mcp")
         with pytest.raises(UnsafeAddressError):
-            async with client._open_transport():
-                pass
-        assert calls == []
+            await client._build_client()
+        assert fake_vendored.built == []
 
     @pytest.mark.asyncio
-    async def test_sse_refuses_loopback_by_default(self, monkeypatch):
-        calls: list[str] = []
-        monkeypatch.setattr(mcp_client, "sse_client", _stub_transport(calls, "sse"))
-
+    async def test_sse_refuses_loopback_by_default(self, fake_vendored):
         client = MCPClient("http://127.0.0.1:9/sse")
         with pytest.raises(UnsafeAddressError):
-            async with client._open_transport():
-                pass
-        assert calls == []
+            await client._build_client()
+        assert fake_vendored.built == []
 
     @pytest.mark.asyncio
-    async def test_websocket_refuses_loopback_by_default(self, monkeypatch):
-        calls: list[str] = []
-        monkeypatch.setattr(
-            mcp_client,
-            "get_websocket_client",
-            lambda: _stub_transport(calls, "websocket"),
-        )
-
-        client = MCPClient("ws://127.0.0.1:9/ws")
-        with pytest.raises(UnsafeAddressError):
-            async with client._open_transport():
-                pass
-        assert calls == []
+    @pytest.mark.parametrize("url", ["ws://127.0.0.1:9/ws", "wss://mcp.example/ws"])
+    async def test_websocket_is_unsupported(self, fake_vendored, url):
+        client = MCPClient(url)
+        with pytest.raises(UnsupportedTransportError, match="WebSocket"):
+            await client._build_client()
+        assert fake_vendored.built == []
 
     @pytest.mark.asyncio
-    async def test_private_host_opt_in_reaches_the_transport(self, monkeypatch):
-        calls: list[str] = []
-        monkeypatch.setattr(
-            mcp_client,
-            "get_streamable_http_client",
-            lambda: _stub_transport(calls, "streamable"),
-        )
-
+    async def test_private_host_opt_in_reaches_the_transport(self, fake_vendored):
         client = MCPClient("http://127.0.0.1:9/mcp", allow_private_hosts=True)
-        async with client._open_transport():
-            pass
-        assert calls == ["streamable"]
+        await client._build_client()
+        assert [kind for kind, _, _ in fake_vendored.built] == ["http"]
 
     @pytest.mark.asyncio
-    async def test_public_host_reaches_the_transport(self, monkeypatch):
-        calls: list[str] = []
-        monkeypatch.setattr(
-            mcp_client,
-            "get_streamable_http_client",
-            lambda: _stub_transport(calls, "streamable"),
-        )
-
+    async def test_public_host_reaches_the_transport(self, monkeypatch, fake_vendored):
         async def resolve(host, port, timeout=5.0):
             return ["93.184.216.34"]
 
         monkeypatch.setattr(netpolicy, "_resolve_async", resolve)
         clear_address_cache()
         try:
-            client = MCPClient("https://mcp.example/mcp")
-            async with client._open_transport():
-                pass
+            await MCPClient("https://mcp.example/mcp")._build_client()
         finally:
             clear_address_cache()
-        assert calls == ["streamable"]
+        assert [kind for kind, _, _ in fake_vendored.built] == ["http"]
 
     @pytest.mark.asyncio
     async def test_refusal_names_the_switch_without_the_resolved_address(
@@ -528,8 +501,7 @@ class TestOutboundAddressPolicy:
         try:
             client = MCPClient("http://localhost:9/mcp")
             with pytest.raises(UnsafeAddressError) as excinfo:
-                async with client._open_transport():
-                    pass
+                await client._build_client()
         finally:
             clear_address_cache()
 
@@ -548,8 +520,7 @@ class TestOutboundAddressPolicy:
 
         client = MCPClient("http://unresolvable.example/mcp")
         with pytest.raises(UnsafeAddressError) as excinfo:
-            async with client._open_transport():
-                pass
+            await client._build_client()
 
         message = str(excinfo.value)
         assert "allow_private_hosts" not in message
@@ -557,70 +528,12 @@ class TestOutboundAddressPolicy:
         assert "could not be resolved" in message
 
     @pytest.mark.asyncio
-    async def test_sse_uses_a_no_redirect_client(self, monkeypatch):
-        captured: dict[str, Any] = {}
-        made: dict[str, Any] = {}
-
-        def make_client(**kwargs):
-            made.update(kwargs)
-            return object()
-
-        def fake_sse(url, **kwargs):
-            captured["factory"] = kwargs["httpx_client_factory"]
-            return _FakeStreams([], "sse")
-
-        monkeypatch.setattr(mcp_client, "make_async_http_client", make_client)
-        monkeypatch.setattr(mcp_client, "sse_client", fake_sse)
-
-        client = MCPClient("http://127.0.0.1:9/sse", allow_private_hosts=True)
-        async with client._open_transport():
-            pass
-
-        factory = captured["factory"]
-        assert callable(factory)
-        factory(headers=None)
-        assert made["follow_redirects"] is False
-
-    @pytest.mark.asyncio
-    async def test_streamable_old_style_uses_a_no_redirect_client(self, monkeypatch):
-        captured: dict[str, Any] = {}
-        made: dict[str, Any] = {}
-
-        def make_client(**kwargs):
-            made.update(kwargs)
-            return object()
-
-        def fake_streamable(url, *, headers=None, httpx_client_factory=None):
-            captured["factory"] = httpx_client_factory
-            return _FakeStreams([], "streamable")
-
-        monkeypatch.setattr(mcp_client, "make_async_http_client", make_client)
-        monkeypatch.setattr(
-            mcp_client, "get_streamable_http_client", lambda: fake_streamable
-        )
-
-        client = MCPClient("http://127.0.0.1:9/mcp", allow_private_hosts=True)
-        async with client._open_transport():
-            pass
-
-        factory = captured["factory"]
-        factory(headers=None)
-        assert made["follow_redirects"] is False
-
-    @pytest.mark.asyncio
-    async def test_streamable_new_style_uses_a_no_redirect_client(self, monkeypatch):
-        captured: dict[str, Any] = {}
-
-        def fake_streamable(url, *, http_client=None, terminate_on_close=True):
-            captured["client"] = http_client
-            return _FakeStreams([], "streamable")
-
-        monkeypatch.setattr(
-            mcp_client, "get_streamable_http_client", lambda: fake_streamable
-        )
-
-        client = MCPClient("http://127.0.0.1:9/mcp", allow_private_hosts=True)
-        async with client._open_transport():
-            pass
-
-        assert captured["client"].follow_redirects is False
+    @pytest.mark.parametrize(
+        ("url", "kind"),
+        [("http://127.0.0.1:9/sse", "sse"), ("http://127.0.0.1:9/mcp", "http")],
+    )
+    async def test_http_transports_disable_redirects(self, fake_vendored, url, kind):
+        await MCPClient(url, allow_private_hosts=True)._build_client()
+        built_kind, _, kwargs = fake_vendored.built[0]
+        assert built_kind == kind
+        assert kwargs["follow_redirects"] is False

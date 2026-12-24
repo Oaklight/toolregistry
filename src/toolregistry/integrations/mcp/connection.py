@@ -4,10 +4,9 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from mcp.types import CallToolResult
-
 from ...executor.async_runtime import AsyncRuntime
 from ..._vendor.structlog import get_logger
+from ..._vendor.mcp import CallToolResult
 from .client import MCPClient
 
 logger = get_logger()

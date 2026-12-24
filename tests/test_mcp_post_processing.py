@@ -4,18 +4,35 @@ from unittest.mock import MagicMock
 
 import pytest
 
-mcp_types = pytest.importorskip("mcp.types")
-
-from mcp.types import (  # noqa: E402
-    BlobResourceContents,
-    EmbeddedResource,
-    ImageContent,
-    TextContent,
-    TextResourceContents,
-)
-from mcp.types import Tool as MCPToolSpec  # noqa: E402
+from toolregistry._vendor.mcp import ContentBlock  # noqa: E402
+from toolregistry._vendor.mcp import Tool as MCPToolSpec  # noqa: E402
 
 from toolregistry.integrations.mcp.integration import MCPTool, MCPToolWrapper  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Content-block factories (vendored dataclasses)
+# ---------------------------------------------------------------------------
+
+
+def TextContent(type="text", text=""):  # noqa: N802
+    return ContentBlock(type=type, text=text)
+
+
+def ImageContent(type="image", data="", mimeType=None):  # noqa: N802
+    return ContentBlock(type=type, data=data, mime_type=mimeType)
+
+
+def TextResourceContents(uri, text, mimeType=None):  # noqa: N802
+    return {"uri": uri, "text": text, "mimeType": mimeType}
+
+
+def BlobResourceContents(uri, blob, mimeType=None):  # noqa: N802
+    return {"uri": uri, "blob": blob, "mimeType": mimeType}
+
+
+def EmbeddedResource(type="resource", resource=None):  # noqa: N802
+    return ContentBlock(type=type, resource=resource)
 
 
 # ---------------------------------------------------------------------------
@@ -34,7 +51,6 @@ class FakeResult:
 
     def __init__(self, content, is_error=False):
         self.content = content
-        self.isError = is_error
         self.is_error = is_error
 
 
@@ -228,7 +244,7 @@ class TestMCPToolFromJson:
         return MCPToolSpec(
             name=name,
             description=description,
-            inputSchema=input_schema,
+            input_schema=input_schema,
         )
 
     def test_basic_creation(self):
@@ -257,7 +273,7 @@ class TestMCPToolFromJson:
         """Empty description defaults to empty string."""
         spec = MCPToolSpec(
             name="no_desc",
-            inputSchema={"type": "object", "properties": {}},
+            input_schema={"type": "object", "properties": {}},
         )
         mock_conn = MagicMock()
         tool = MCPTool.from_tool_json(spec, mock_conn)
@@ -267,7 +283,7 @@ class TestMCPToolFromJson:
         """Tool with empty input schema creates wrapper with empty params."""
         spec = MCPToolSpec(
             name="bare_tool",
-            inputSchema={"type": "object", "properties": {}},
+            input_schema={"type": "object", "properties": {}},
         )
         mock_conn = MagicMock()
         tool = MCPTool.from_tool_json(spec, mock_conn)
@@ -277,7 +293,7 @@ class TestMCPToolFromJson:
         """Non-object MCP input schemas are normalized to empty object schemas."""
         spec = MCPToolSpec(
             name="invalid_schema_tool",
-            inputSchema={"type": "string"},
+            input_schema={"type": "string"},
         )
         mock_conn = MagicMock()
         tool = MCPTool.from_tool_json(spec, mock_conn)

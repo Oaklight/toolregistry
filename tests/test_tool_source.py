@@ -46,14 +46,14 @@ class TestMCPToolSource:
     """MCPTool.from_tool_json should set source='mcp'."""
 
     def test_mcp_source_with_url_transport(self):
-        mcp_types = pytest.importorskip("mcp.types")
+        from toolregistry._vendor.mcp import Tool as MCPToolSpec
 
         from toolregistry.integrations.mcp.integration import MCPTool
 
-        tool_spec = mcp_types.Tool(
+        tool_spec = MCPToolSpec(
             name="echo",
             description="Echo input",
-            inputSchema={"type": "object", "properties": {"msg": {"type": "string"}}},
+            input_schema={"type": "object", "properties": {"msg": {"type": "string"}}},
         )
 
         connection = MagicMock()
@@ -64,14 +64,14 @@ class TestMCPToolSource:
         assert tool.metadata.source_detail == "http://localhost:8080/sse"
 
     def test_mcp_source_with_stdio_transport(self):
-        mcp_types = pytest.importorskip("mcp.types")
+        from toolregistry._vendor.mcp import Tool as MCPToolSpec
 
         from toolregistry.integrations.mcp.integration import MCPTool
 
-        tool_spec = mcp_types.Tool(
+        tool_spec = MCPToolSpec(
             name="greet",
             description="Greet user",
-            inputSchema={"type": "object", "properties": {"name": {"type": "string"}}},
+            input_schema={"type": "object", "properties": {"name": {"type": "string"}}},
         )
 
         connection = MagicMock()
@@ -83,14 +83,14 @@ class TestMCPToolSource:
 
     def test_mcp_source_detail_drops_url_userinfo(self):
         """An HTTP transport URL must not put its password in the metadata."""
-        mcp_types = pytest.importorskip("mcp.types")
+        from toolregistry._vendor.mcp import Tool as MCPToolSpec
 
         from toolregistry.integrations.mcp.integration import MCPTool
 
-        tool_spec = mcp_types.Tool(
+        tool_spec = MCPToolSpec(
             name="echo",
             description="Echo input",
-            inputSchema={"type": "object", "properties": {"msg": {"type": "string"}}},
+            input_schema={"type": "object", "properties": {"msg": {"type": "string"}}},
         )
 
         connection = MagicMock()
