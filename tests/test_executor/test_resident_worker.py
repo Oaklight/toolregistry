@@ -71,3 +71,42 @@ def test_registry_resident_binding():
         registry._unbind_resident_group("g")
     finally:
         registry.close(wait=True)
+
+
+def test_direct_worker_loss_no_replay(tmp_path):
+    from concurrent.futures.process import BrokenProcessPool
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    marker = tmp_path / "calls"
+
+    def crash():
+        with marker.open("a") as f:
+            f.write("once\n")
+        os._exit(7)
+
+    backend = _DirectResidentWorkerBackend({"crash": crash, "echo": lambda: 42})
+    try:
+        with pytest.raises(BrokenProcessPool):
+            backend._submit_registered("crash", {}).result(10)
+        assert backend._submit_registered("echo", {}).result(10) == 42
+        assert marker.read_text() == "once\n"
+    finally:
+        backend.shutdown()
+
+
+def test_direct_worker_shutdown_and_cancel():
+    import time
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    backend = _DirectResidentWorkerBackend({"sleep": lambda secs: time.sleep(secs)})
+    try:
+        running = backend._submit_registered("sleep", {"secs": 10})
+        queued = backend._submit_registered("sleep", {"secs": 10})
+        assert queued.cancel()
+        start = time.monotonic()
+        backend.shutdown(wait=False)
+        assert time.monotonic() - start < 2
+        with pytest.raises(Exception):
+            running.result(5)
+    finally:
+        backend.shutdown()
