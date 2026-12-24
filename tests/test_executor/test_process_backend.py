@@ -410,3 +410,22 @@ class TestProcessPoolBackend:
         finally:
             first.shutdown()
             second.shutdown()
+
+
+def _crash_worker():
+    import os
+
+    os._exit(17)
+
+
+def test_broken_pool_recovers_for_new_call():
+    from concurrent.futures.process import BrokenProcessPool
+
+    backend = ProcessPoolBackend(max_workers=1)
+    try:
+        failed = backend.submit(_crash_worker, {})
+        with pytest.raises(BrokenProcessPool):
+            failed.result(timeout=15)
+        assert backend.submit(_add, {"x": 2, "y": 3}).result(timeout=15) == 5
+    finally:
+        backend.shutdown()

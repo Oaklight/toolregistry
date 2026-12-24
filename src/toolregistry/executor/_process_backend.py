@@ -14,6 +14,7 @@ import uuid
 import warnings
 import weakref
 from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any
 from collections.abc import Callable
@@ -311,6 +312,8 @@ class ProcessPoolBackend:
         self._external_threads_at_creation = 0
         self._outstanding = 0
         self._thread_growth_warned = False
+        self._lock = threading.RLock()
+        self._broken = False
         _BACKENDS.add(self)
 
     def _get_pool(self) -> ProcessPoolExecutor:
@@ -324,9 +327,15 @@ class ProcessPoolBackend:
             self._pool_start_method = ctx.get_start_method()
         return self._pool
 
-    def _release_slot(self, _future: Future) -> None:
-        """Track completion so a pool can be migrated only when idle."""
-        self._outstanding -= 1
+    def _release_slot(self, pool: ProcessPoolExecutor, future: Future) -> None:
+        """Track only the current pool generation; never replay failed work."""
+        with self._lock:
+            if self._pool is pool:
+                self._outstanding -= 1
+                if not future.cancelled() and isinstance(
+                    future.exception(), BrokenProcessPool
+                ):
+                    self._broken = True
 
     def _migrate_if_threaded(self) -> None:
         """Replace a ``fork`` pool once the parent has grown threads.
@@ -372,7 +381,6 @@ class ProcessPoolBackend:
         # A pool created while single-threaded uses fork.  If the process has
         # since grown threads, migrate before adding work so new workers are
         # not forked from a threaded parent.
-        self._migrate_if_threaded()
 
         # Wrap bare async functions so they can run in the worker process.
         # Tool wrappers (BaseToolWrapper) handle sync/async internally,
@@ -389,9 +397,20 @@ class ProcessPoolBackend:
         # Serialize the callable with cloudpickle
         serialized_fn = cloudpickle.dumps(fn)
 
-        future = self._get_pool().submit(_process_worker, serialized_fn, kwargs)
-        self._outstanding += 1
-        future.add_done_callback(self._release_slot)
+        with self._lock:
+            if self._broken:
+                self.shutdown(wait=False)
+            self._migrate_if_threaded()
+            pool = self._get_pool()
+            try:
+                future = pool.submit(_process_worker, serialized_fn, kwargs)
+            except BrokenProcessPool:
+                # submit rejected this new call before enqueueing it.
+                self.shutdown(wait=False)
+                pool = self._get_pool()
+                future = pool.submit(_process_worker, serialized_fn, kwargs)
+            self._outstanding += 1
+        future.add_done_callback(lambda done: self._release_slot(pool, done))
         return ProcessExecutionHandle(future, exec_id, timeout)
 
     def shutdown(self, wait: bool = True) -> None:
@@ -400,12 +419,15 @@ class ProcessPoolBackend:
         ``wait=False`` abandons queued work and returns immediately;
         ``wait=True`` drains in-flight and queued work.
         """
-        if self._pool is None:
-            return
-        self._pool.shutdown(wait=wait, cancel_futures=not wait)
-        self._pool = None
-        self._pool_start_method = None
-        self._external_threads_at_creation = 0
+        with self._lock:
+            pool, self._pool = self._pool, None
+            self._pool_start_method = None
+            self._external_threads_at_creation = 0
+            self._outstanding = 0
+            self._broken = False
+            self._thread_growth_warned = False
+        if pool is not None:
+            pool.shutdown(wait=wait, cancel_futures=not wait)
 
 
 def _consume_waiter_exception(future: asyncio.Future) -> None:
