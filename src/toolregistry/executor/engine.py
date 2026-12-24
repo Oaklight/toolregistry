@@ -1,7 +1,11 @@
 """Shareable ownership of execution resources, independent of tool registration."""
 
+from typing import Any
+from collections.abc import Callable
+
+from ._protocol import ExecutionBackend, ExecutionHandle
 from ._inline_backend import InlineBackend
-from ._process_backend import ProcessPoolBackend
+from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 from ._thread_backend import ThreadBackend
 
 
@@ -21,6 +25,64 @@ class ExecutionEngine:
         self.thread_backend = ThreadBackend(max_workers=max_threads)
         self.process_backend = ProcessPoolBackend(max_workers=max_processes)
         self.inline_backend = InlineBackend()
+
+    def _backend_for(self, name: str) -> ExecutionBackend:
+        """Map a backend name to its backend instance."""
+        if name == "thread":
+            return self.thread_backend
+        if name == "process":
+            return self.process_backend
+        return self.inline_backend
+
+    def _resolve_backend(
+        self,
+        natural: str | None,
+        execution_mode: str | None = None,
+        default: str = "inline",
+        async_caller: bool = False,
+    ) -> ExecutionBackend:
+        """Resolve execution mechanism, not worker isolation placement."""
+        # Inline tools (MCP, OpenAPI) cannot run in a process pool — the
+        # live connection state serializes via cloudpickle but the worker
+        # process has no connection, causing a hang.  Block process even
+        # if the caller explicitly requested it.
+        if natural == "inline" and execution_mode == "process":
+            execution_mode = "thread"
+
+        if execution_mode in ("thread", "process"):
+            return self._backend_for(execution_mode)
+
+        if natural in ("inline", "thread", "process"):
+            resolved = self._backend_for(natural)
+        else:
+            resolved = self._backend_for(default)
+
+        # Sync callers cannot interrupt a blocking inline callable, so
+        # promote to thread where Future.result(timeout) works.
+        if not async_caller and resolved is self.inline_backend:
+            return self.thread_backend
+        return resolved
+
+    def _submit_batch(
+        self,
+        backend: ExecutionBackend,
+        fn: Callable[..., Any],
+        kwargs: dict[str, Any],
+        *,
+        execution_id: str | None = None,
+        timeout: float | None = None,
+    ) -> ExecutionHandle:
+        """Preserve batch fallback only for proven pre-submission failures."""
+        try:
+            return backend.submit(
+                fn, kwargs, execution_id=execution_id, timeout=timeout
+            )
+        except _CallableSerializationError:
+            if backend is not self.process_backend:
+                raise
+            return self.thread_backend.submit(
+                fn, kwargs, execution_id=execution_id, timeout=timeout
+            )
 
     def shutdown(self, wait: bool = False) -> None:
         """Release pools; subsequent submissions recreate them lazily."""

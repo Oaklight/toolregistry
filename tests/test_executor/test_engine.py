@@ -1,3 +1,10 @@
+import itertools
+import threading
+from unittest.mock import Mock
+
+import pytest
+
+
 from toolregistry.api import ExecutionEngine, ToolRegistry
 
 
@@ -28,3 +35,52 @@ def test_default_engine_is_owned():
     assert backend.submit(lambda: 1, {}).result() == 1
     registry.close(wait=True)
     assert backend._pool is None
+
+
+@pytest.mark.parametrize(
+    "natural,override,default,async_caller",
+    list(
+        itertools.product(
+            (None, "inline", "thread", "process", "unknown"),
+            (None, "thread", "process"),
+            ("inline", "thread", "process"),
+            (False, True),
+        )
+    ),
+)
+def test_routing_matrix(natural, override, default, async_caller):
+    engine = ExecutionEngine()
+    expected = override or (
+        natural if natural in ("inline", "thread", "process") else default
+    )
+    if natural == "inline" and override == "process":
+        expected = "thread"
+    if expected == "inline" and not async_caller:
+        expected = "thread"
+    assert engine._resolve_backend(natural, override, default, async_caller) is getattr(
+        engine, expected + "_backend"
+    )
+
+
+def test_batch_fallback_only_before_submission(monkeypatch):
+    engine = ExecutionEngine()
+    lock = threading.Lock()
+
+    def tool():
+        with lock:
+            return 42
+
+    try:
+        assert engine._submit_batch(engine.process_backend, tool, {}).result() == 42
+        thread_submit = Mock()
+        monkeypatch.setattr(engine.thread_backend, "submit", thread_submit)
+        monkeypatch.setattr(
+            engine.process_backend,
+            "submit",
+            Mock(side_effect=RuntimeError("unknown submission state")),
+        )
+        with pytest.raises(RuntimeError, match="unknown submission state"):
+            engine._submit_batch(engine.process_backend, tool, {})
+        thread_submit.assert_not_called()
+    finally:
+        engine.shutdown(wait=True)
