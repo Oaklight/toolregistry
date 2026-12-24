@@ -80,6 +80,14 @@ STABLE_TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
 #: ``openapi`` and ``langchain`` have no optional dependency and are listed.
 PUBLIC_MODULES: tuple[str, ...] = (
     "toolregistry",
+    "toolregistry.api",
+    "toolregistry.contracts",
+    "toolregistry.contracts.execution",
+    "toolregistry.contracts.backend",
+    "toolregistry.contracts.tool",
+    "toolregistry.contracts.events",
+    "toolregistry.contracts.permissions",
+    "toolregistry.contracts.runtime",
     "toolregistry.utils",
     "toolregistry.tool",
     "toolregistry.tool_registry",
