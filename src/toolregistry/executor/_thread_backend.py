@@ -45,6 +45,8 @@ class ThreadExecutionHandle(ExecutionHandle):
         Tries to cancel the future before it starts, and signals
         cooperative cancellation via the execution context.
         """
+        if self._future.done():
+            return False
         cancelled = self._future.cancel()
         if self._ctx is not None:
             self._ctx._request_cancel()

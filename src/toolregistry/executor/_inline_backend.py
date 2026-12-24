@@ -94,7 +94,7 @@ class InlineExecutionHandle(ExecutionHandle):
         if self._cancelled:
             return HandleStatus.CANCELLED
         if not self._executed:
-            return HandleStatus.PENDING
+            return HandleStatus.RUNNING if self._started else HandleStatus.PENDING
         if isinstance(self._exception, CancelledError):
             return HandleStatus.CANCELLED
         if self._exception is not None:
@@ -167,11 +167,14 @@ class InlineExecutionHandle(ExecutionHandle):
                 # on the caller's loop instead of asyncio.run().
                 if self._exception is None and asyncio.iscoroutine(self._value):
                     try:
+                        self._executed = False
                         self._value = await self._await_with_timeout(
                             self._value, effective_timeout
                         )
                     except BaseException as exc:  # noqa: BLE001
                         self._exception = exc
+                    finally:
+                        self._executed = True
         if self._exception is not None:
             raise self._exception
         return self._value
