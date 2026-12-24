@@ -78,7 +78,18 @@ def long_running_task(data: list, _ctx: ExecutionContext) -> str:
     return "done"
 ```
 
-后端在检测到 `_ctx` 参数时自动注入上下文，用户**不需要**显式传递。
+注册表在每个入口（`invoke`、`ainvoke`、`execute_tool_calls`、`aexecute_tool_calls`）检测到 `_ctx` 参数时自动注入上下文。`_ctx` 不属于工具的 JSON Schema，调用方**不需要**把它当作参数传递。
+
+若要观察或取消某一次调用，可自行创建上下文并通过 `context=` 传入：
+
+```python
+ctx = ExecutionContext()
+ctx._add_progress_listener(lambda report: print(report.message))
+result = registry.invoke("long_running_task", {"data": items}, context=ctx)
+# 在另一个线程中：ctx._request_cancel()
+```
+
+process 后端无法跨进程共享上下文，因此会忽略 `context=`，并给工具一个新的上下文。
 
 **关键方法：**
 

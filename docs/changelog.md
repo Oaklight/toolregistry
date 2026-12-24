@@ -16,6 +16,16 @@ hide:
 
 ## [Unreleased]
 
+### 修复
+
+- **`_ctx` 在所有入口可用**：声明了 `_ctx: ExecutionContext` 的工具，现在通过 `invoke`、`ainvoke`、`aexecute_tool_calls` 和 `execute_tool_calls` 都能收到上下文。此前只有 `execute_tool_calls` 会注入，其他调用因 schema 列出该参数而报 `Missing required field '_ctx'`。`_ctx` 不再出现在对外 schema 中，调用方传入的 `_ctx` 值会被丢弃。
+- **inline 执行保留上下文**：inline 句柄的 `cancel()` 现在能到达正在运行的工具，`on_progress()` 能注册监听器。此前两者都无效果。
+
+### 新增
+
+- **调用方持有的执行上下文**：`ToolRegistry.invoke()` 与 `ainvoke()` 接受可选参数 `context=ExecutionContext()`。可在调用前添加进度监听器，并在运行中请求取消。没有 `_ctx` 的工具和 process 后端会忽略它。
+- **`Tool.run()` / `Tool.arun()` 接受 `ctx=`**：工具声明 `_ctx` 时按该名称传入；省略时自动创建新的上下文。
+
 ## [0.22.0] - 2026-12-23
 
 ### 修复
