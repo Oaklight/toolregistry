@@ -247,7 +247,9 @@ class BatchExecutionMixin:
         if tool_obj is not None and tool_obj is not self._builtin_read_result_tool:
             # Same thunk as invoke(): validates arguments and lets the
             # backend hand the tool its ``_ctx``.
-            callable_func = self._submission_for(tool_obj)
+            callable_func = self._submission_for(
+                tool_obj, use_async=backend is self._engine._async_backend
+            )
 
         try:
             return self._engine._submit_batch(
@@ -483,7 +485,10 @@ class BatchExecutionMixin:
             # Inline: pass tool.arun (async) so result_async can await.
             # Pool: pass tool.run (sync) for worker execution.
             # Bind tool_obj as default arg to avoid closure-over-loop.
-            if backend is self._inline_backend:
+            if (
+                backend is self._inline_backend
+                or backend is self._engine._async_backend
+            ):
                 submit_fn = self._submission_for(tool_obj, use_async=True)
             else:
                 submit_fn = self._submission_for(tool_obj)

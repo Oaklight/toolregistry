@@ -205,7 +205,11 @@ class ExecutionMixin:
         metadata = getattr(tool, "metadata", None)
         natural = getattr(metadata, "natural_backend", None) if metadata else None
         return self._engine._resolve_backend(
-            natural, execution_mode, default, async_caller
+            natural,
+            execution_mode,
+            default,
+            async_caller,
+            native_async=bool(tool is not None and tool.is_async),
         )
 
     def _check_tool_access(
@@ -403,7 +407,9 @@ class ExecutionMixin:
             backend, submit_fn = self._builtin_read_result_submission(tool_obj)
         else:
             backend = self._resolve_backend(tool_obj, execution_mode)
-            submit_fn = self._submission_for(tool_obj)
+            submit_fn = self._submission_for(
+                tool_obj, use_async=backend is self._engine._async_backend
+            )
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
@@ -500,7 +506,9 @@ class ExecutionMixin:
             # Submit tool_obj.run so the sync path is forced regardless of
             # any ambient event loop (BaseToolWrapper.__call__ would
             # auto-select async based on a running loop).
-            submit_fn = self._submission_for(tool_obj)
+            submit_fn = self._submission_for(
+                tool_obj, use_async=backend is self._engine._async_backend
+            )
         clean_kwargs = self._clean_kwargs(kwargs)
         clean_kwargs = _with_context(
             submit_fn, clean_kwargs, backend, self._process_backend, context
@@ -663,10 +671,15 @@ class ExecutionMixin:
             # Inline backend: pass tool.arun so result_async() can await the
             # coroutine natively on the caller's loop.  Pool backends: pass
             # tool.run (sync) for execution in the worker thread/process.
-            if backend is self._inline_backend:
+            if (
+                backend is self._inline_backend
+                or backend is self._engine._async_backend
+            ):
                 submit_fn = self._submission_for(tool_obj, use_async=True)
             else:
-                submit_fn = self._submission_for(tool_obj)
+                submit_fn = self._submission_for(
+                    tool_obj, use_async=backend is self._engine._async_backend
+                )
         clean_kwargs = self._clean_kwargs(kwargs)
         clean_kwargs = _with_context(
             submit_fn, clean_kwargs, backend, self._process_backend, context

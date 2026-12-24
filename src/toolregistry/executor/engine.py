@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 from ._protocol import ExecutionBackend, ExecutionHandle
 from ._inline_backend import InlineBackend
+from ._async_backend import _AsyncBackend
 from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 from ._thread_backend import ThreadBackend
 from ._resident_worker import _DirectResidentWorkerBackend
@@ -26,10 +27,13 @@ class ExecutionEngine:
         self.thread_backend = ThreadBackend(max_workers=max_threads)
         self.process_backend = ProcessPoolBackend(max_workers=max_processes)
         self.inline_backend = InlineBackend()
+        self._async_backend = _AsyncBackend()
         self._resident_groups: dict[str, _DirectResidentWorkerBackend] = {}
 
     def _backend_for(self, name: str) -> ExecutionBackend:
         """Map a backend name to its backend instance."""
+        if name == "async":
+            return self._async_backend
         if name == "thread":
             return self.thread_backend
         if name == "process":
@@ -42,6 +46,8 @@ class ExecutionEngine:
         execution_mode: str | None = None,
         default: str = "inline",
         async_caller: bool = False,
+        *,
+        native_async: bool = False,
     ) -> ExecutionBackend:
         """Resolve execution mechanism, not worker isolation placement."""
         # Inline tools (MCP, OpenAPI) cannot run in a process pool — the
@@ -53,6 +59,9 @@ class ExecutionEngine:
 
         if execution_mode in ("thread", "process"):
             return self._backend_for(execution_mode)
+
+        if native_async and natural not in ("inline", "process"):
+            return self._async_backend
 
         if natural in ("inline", "thread", "process"):
             resolved = self._backend_for(natural)
@@ -129,6 +138,7 @@ class ExecutionEngine:
 
     def shutdown(self, wait: bool = False) -> None:
         """Release pools; subsequent submissions recreate them lazily."""
+        self._async_backend.shutdown(wait=wait)
         self.thread_backend.shutdown(wait=wait)
         self.process_backend.shutdown(wait=wait)
         for group in self._resident_groups.values():
