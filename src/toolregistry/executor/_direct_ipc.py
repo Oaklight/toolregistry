@@ -79,6 +79,8 @@ class _PipeWorker:
         self._dispatcher = ThreadPoolExecutor(max_workers=1)
         self._lock = threading.Lock()
         self._closed = False
+        self._finished = threading.Event()
+        self._pending = 0
         self._broken = threading.Event()
         self._active: Future | None = None
         self._abort_reason: BaseException | None = None
@@ -114,6 +116,7 @@ class _PipeWorker:
                 raise RuntimeError("Worker is closed")
             if not self._slots.acquire(blocking=False):
                 raise _QueueFull("Resident worker queue is full")
+            self._pending += 1
             try:
                 dispatch = self._dispatcher.submit(
                     self._run,
@@ -125,11 +128,14 @@ class _PipeWorker:
                     execution_timeout,
                 )
             except BaseException:
+                self._pending -= 1
                 self._slots.release()
                 raise
 
         def done(task: Future) -> None:
-            self._slots.release()
+            with self._lock:
+                self._pending -= 1
+                self._slots.release()
             if task.cancelled():
                 future.cancel()
 
@@ -201,9 +207,12 @@ class _PipeWorker:
 
     def _shutdown(self, wait: bool) -> None:
         with self._lock:
-            if self._closed:
-                return
+            already_closed = self._closed
             self._closed = True
+        if already_closed:
+            if wait:
+                self._finished.wait()
+            return
         if wait:
             self._finish_shutdown()
         else:
@@ -216,12 +225,19 @@ class _PipeWorker:
         self._connection.close()
         self._process.join()
         self._process.close()
+        self._finished.set()
 
 
 class _DirectIPCGroup:
-    def __init__(self, serialized: bytes, max_workers: int = 1) -> None:
+    def __init__(
+        self, serialized: bytes, max_workers: int = 1, *, max_detached_workers: int = 0
+    ) -> None:
         if max_workers < 1:
             raise ValueError("max_workers must be positive")
+        if max_detached_workers < 0:
+            raise ValueError("max_detached_workers must be nonnegative")
+        self._max_detached_workers = max_detached_workers
+        self._detached: set[_PipeWorker] = set()
         self._serialized = serialized
         self._max_workers = max_workers
         self._workers: list[_PipeWorker] = []
@@ -237,7 +253,15 @@ class _DirectIPCGroup:
         timeout: float | None = None,
         queue_timeout: float | None = None,
         execution_timeout: float | None = None,
+        detached: bool = False,
+        detach_after: float | None = None,
     ) -> ProcessExecutionHandle:
+        if detach_after is not None and detach_after <= 0:
+            raise ValueError("detach_after must be positive")
+        if detached:
+            return self._submit_detached(
+                tool_id, kwargs, execution_id, timeout, queue_timeout, execution_timeout
+            )
         with self._lock:
             if len(self._workers) < self._max_workers:
                 self._workers.append(_PipeWorker(self._serialized))
@@ -254,11 +278,76 @@ class _DirectIPCGroup:
                 queue_timeout=queue_timeout,
                 execution_timeout=execution_timeout,
             )
+        if detach_after is not None:
+            timer = threading.Timer(
+                detach_after, self._detach_running, args=(worker, future)
+            )
+            timer.daemon = True
+            future.add_done_callback(lambda _: timer.cancel())
+            timer.start()
         return _DirectHandle(future, execution_id or uuid.uuid4().hex, timeout, worker)
+
+    def _detach_running(self, worker: _PipeWorker, future: Future) -> None:
+        # Only explicitly independent calls qualify. Never move queued calls.
+        with self._lock, worker._lock:
+            if (
+                worker not in self._workers
+                or len(self._detached) >= self._max_detached_workers
+                or worker._active is not future
+                or worker._pending != 1
+                or worker._broken.is_set()
+            ):
+                return
+            self._workers.remove(worker)
+            self._detached.add(worker)
+        self._retire_on_completion(worker, future)
+
+    def _submit_detached(
+        self,
+        tool_id: str,
+        kwargs: dict[str, Any],
+        execution_id: str | None,
+        timeout: float | None,
+        queue_timeout: float | None,
+        execution_timeout: float | None,
+    ) -> ProcessExecutionHandle:
+        # Explicit opt-in: fresh snapshot, no resident state migration.
+        with self._lock:
+            if len(self._detached) >= self._max_detached_workers:
+                raise _QueueFull("Detached worker capacity exhausted")
+            worker = _PipeWorker(self._serialized)
+            self._detached.add(worker)
+            try:
+                future = worker._submit(
+                    tool_id,
+                    kwargs,
+                    queue_timeout=queue_timeout,
+                    execution_timeout=execution_timeout,
+                )
+            except BaseException:
+                self._detached.remove(worker)
+                worker._shutdown(wait=False)
+                raise
+
+        self._retire_on_completion(worker, future)
+        return _DirectHandle(future, execution_id or uuid.uuid4().hex, timeout, worker)
+
+    def _retire_on_completion(self, worker: _PipeWorker, future: Future) -> None:
+        def retire(_future: Future) -> None:
+            # Never join the dispatcher's own thread from its callback.
+            def cleanup() -> None:
+                worker._shutdown(wait=True)
+                with self._lock:
+                    self._detached.discard(worker)
+
+            threading.Thread(target=cleanup, daemon=True).start()
+
+        future.add_done_callback(retire)
 
     def shutdown(self, wait: bool = True) -> None:
         with self._lock:
             workers, self._workers = self._workers, []
             self._next = 0
+            workers.extend(self._detached)
         for worker in workers:
             worker._shutdown(wait)
