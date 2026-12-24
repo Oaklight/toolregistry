@@ -16,6 +16,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **`_ctx` works on every entry point**: a tool that declares `_ctx: ExecutionContext` now receives it from `invoke`, `ainvoke`, `aexecute_tool_calls` and `execute_tool_calls`. Before, only `execute_tool_calls` injected it, and the other calls failed with `Missing required field '_ctx'` because the schema listed the parameter. `_ctx` is no longer part of the published schema, and a `_ctx` value sent by a caller is dropped.
+- **Inline execution keeps its context**: `cancel()` on an inline handle now reaches a running tool, and `on_progress()` registers a listener. Both did nothing before.
+
+### Added
+
+- **Caller-owned execution context**: `ToolRegistry.invoke()` and `ainvoke()` accept an optional `context=ExecutionContext()`. Add progress listeners before the call and request cancellation while it runs. A tool without `_ctx`, and the process backend, ignore it.
+- **`Tool.run()` / `Tool.arun()` accept `ctx=`**: passed to the tool as `_ctx` when the tool declares it. A fresh context is created when omitted.
+
 ## [0.22.0] - 2026-12-23
 
 ### Fixed

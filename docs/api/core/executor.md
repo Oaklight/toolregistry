@@ -78,7 +78,18 @@ def long_running_task(data: list, _ctx: ExecutionContext) -> str:
     return "done"
 ```
 
-The backend auto-injects the context when it detects the `_ctx` parameter. Users do **not** pass it explicitly.
+The registry injects the context on every entry point (`invoke`, `ainvoke`, `execute_tool_calls`, `aexecute_tool_calls`) when it detects the `_ctx` parameter. `_ctx` is not part of the tool's JSON Schema, and callers do **not** pass it as an argument.
+
+To watch or cancel one call, create the context yourself and pass it as `context=`:
+
+```python
+ctx = ExecutionContext()
+ctx._add_progress_listener(lambda report: print(report.message))
+result = registry.invoke("long_running_task", {"data": items}, context=ctx)
+# from another thread: ctx._request_cancel()
+```
+
+The process backend cannot share a context across processes, so it ignores `context=` and gives the tool a fresh one.
 
 **Key methods:**
 
