@@ -6,6 +6,11 @@ import warnings
 from typing import TYPE_CHECKING, Any, Literal
 from collections.abc import Callable
 
+from .executor import (
+    InlineBackend as InlineBackend,
+    ProcessPoolBackend as ProcessPoolBackend,
+    ThreadBackend as ThreadBackend,
+)
 from .executor.engine import ExecutionEngine
 from .tools.tool import ToolTag
 
