@@ -51,23 +51,23 @@
           },
           "mcp": {
             "source": "mcp/mcp.py",
-            "upstream_hash": "6f67d29c93a6685d6fd97010a47838966a6394dcec60414944a8ab538eaa916f",
-            "version": "0.4.4"
+            "upstream_hash": "27b569dfc661b22380836d2fa288169ac0bf5da7578a8f4869ebd4bf1b30208c",
+            "version": "0.4.5"
           },
           "sse": {
             "source": "sse/sse.py",
-            "upstream_hash": "e2ce1fac23e3ed473c4496ffc2352ca9eb6add9fc8f242808a1b7c16eadd973f",
-            "version": "0.4.2"
+            "upstream_hash": "2a97c60ee1a471803ccb0f6acce6830c5485f4167571b68b26e26ee7f8c6a07c",
+            "version": "0.4.3"
           }
         },
         "root": "mcp"
       },
       "files": {
-        "mcp.py": "d5d1dfc8fc8e640891cbdb277edf10858243c2ad4e168c76464b492366ff89e1"
+        "mcp.py": "23c66ac1e2f9229f54f6244019968f5b55af59b016276bf0ce1528d6af5bbd28"
       },
       "requested": true,
-      "upstream_hash": "6f67d29c93a6685d6fd97010a47838966a6394dcec60414944a8ab538eaa916f",
-      "version": "0.4.4"
+      "upstream_hash": "27b569dfc661b22380836d2fa288169ac0bf5da7578a8f4869ebd4bf1b30208c",
+      "version": "0.4.5"
     },
     "skills": {
       "files": {
@@ -111,7 +111,7 @@
     }
   },
   "source": {
-    "ref": "v2026.12.24",
+    "ref": "55e5f530e9b523a0bd37237d240817f3856b2860",
     "repo": "Oaklight/zerodep"
   }
 }
