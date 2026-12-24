@@ -83,7 +83,7 @@ jobs:
           pip install websockets
 
       - name: Run tests
-        run: python -m pytest tests/ -v
+        run: python -m pytest tests/ -v -o faulthandler_timeout=120
 
   test-langchain:
     needs: changes
