@@ -44,7 +44,7 @@ class _DirectHandle(ProcessExecutionHandle):
         self._progress = future._progress_context
 
     def on_progress(self, callback):
-        self._progress._add_progress_listener(callback)
+        super().on_progress(callback)
 
     def _hard_cancel(self) -> bool:
         if self.cancel():

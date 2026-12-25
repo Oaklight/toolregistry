@@ -74,3 +74,32 @@ def test_resident_progress_before_completion():
         assert events == ["partial"]
     finally:
         backend.shutdown()
+
+
+def test_process_progress_before_completion():
+    import threading
+    import time
+    from toolregistry.executor._process_backend import ProcessPoolBackend
+
+    def emit(_ctx):
+        _ctx.report_result("partial")
+        time.sleep(0.5)
+        return "final"
+
+    backend = ProcessPoolBackend(max_workers=1)
+    try:
+        handle = backend.submit(emit, {})
+        received = threading.Event()
+        events = []
+
+        def observe(event):
+            events.append(event.detail)
+            received.set()
+
+        handle.on_progress(observe)
+        assert received.wait(10)
+        assert handle.status().value == "running"
+        assert handle.result(10) == "final"
+        assert events == ["partial"]
+    finally:
+        backend.shutdown()
