@@ -13,6 +13,8 @@ from typing import Any
 import cloudpickle
 
 from ._protocol import ExecutionHandle
+from ._helpers import should_inject_context
+from ._types import ExecutionContext
 from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 
 
@@ -44,8 +46,14 @@ def _initialize_tools(serialized: bytes) -> None:
     _resident_tools = pickle.loads(serialized)
 
 
-def _invoke_resident(tool_id: str, kwargs: dict[str, Any]) -> Any:
-    result = _resident_tools[tool_id](**kwargs)
+def _invoke_resident(tool_id: str, kwargs: dict[str, Any], progress=None) -> Any:
+    fn = _resident_tools[tool_id]
+    if should_inject_context(fn):
+        ctx = ExecutionContext()
+        if progress is not None:
+            ctx._add_progress_listener(progress)
+        kwargs = {**kwargs, "_ctx": ctx}
+    result = fn(**kwargs)
     if inspect.iscoroutine(result):
         global _resident_loop
         if _resident_loop is None:

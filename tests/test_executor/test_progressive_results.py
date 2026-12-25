@@ -45,3 +45,32 @@ def test_bounded_late_observation_and_listener_failure():
     ctx._add_progress_listener(events.append)
     ctx.report_result(100)
     assert [event.detail for event in events] == list(range(36, 101))
+
+
+def test_resident_progress_before_completion():
+    import threading
+    import time
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    def emit(_ctx):
+        _ctx.report_result("partial")
+        time.sleep(0.5)
+        return "final"
+
+    backend = _DirectResidentWorkerBackend({"emit": emit})
+    try:
+        handle = backend._submit_registered("emit", {})
+        received = threading.Event()
+        events = []
+
+        def observe(event):
+            events.append(event.detail)
+            received.set()
+
+        handle.on_progress(observe)
+        assert received.wait(10)
+        assert handle.status().value == "running"
+        assert handle.result(10) == "final"
+        assert events == ["partial"]
+    finally:
+        backend.shutdown()

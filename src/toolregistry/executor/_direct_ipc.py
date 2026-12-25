@@ -12,6 +12,7 @@ from concurrent.futures.process import BrokenProcessPool
 from multiprocessing.connection import Connection
 from typing import Any
 
+from ._types import ExecutionContext
 from ._process_backend import ProcessExecutionHandle, UnpicklableResultError
 from ._resident_worker import _close_resident_loop, _initialize_tools, _invoke_resident
 
@@ -24,16 +25,26 @@ class _QueueFull(RuntimeError):
     """Resident worker admission limit reached."""
 
 
+class _ProgressFuture(Future):
+    def __init__(self):
+        super().__init__()
+        self._progress_context = ExecutionContext()
+
+
 class _DirectHandle(ProcessExecutionHandle):
     def __init__(
         self,
-        future: Future,
+        future: _ProgressFuture,
         execution_id: str,
         timeout: float | None,
         worker: _PipeWorker,
     ):
         super().__init__(future, execution_id, timeout)
         self._worker = worker
+        self._progress = future._progress_context
+
+    def on_progress(self, callback):
+        self._progress._add_progress_listener(callback)
 
     def _hard_cancel(self) -> bool:
         if self.cancel():
@@ -50,7 +61,16 @@ def _serve(connection: Connection, serialized: bytes) -> None:
             except EOFError:
                 return
             try:
-                reply = (True, _invoke_resident(tool_id, kwargs))
+                reply = (
+                    True,
+                    _invoke_resident(
+                        tool_id,
+                        kwargs,
+                        lambda event: connection.send_bytes(
+                            pickle.dumps(("progress", event))
+                        ),
+                    ),
+                )
             except BaseException as exc:
                 reply = (False, exc)
             try:
@@ -89,14 +109,20 @@ class _PipeWorker:
         self._abort_reason: BaseException | None = None
         self._slots = threading.BoundedSemaphore(256)
 
-    def _exchange(self, tool_id: str, kwargs: dict[str, Any]) -> Any:
+    def _exchange(
+        self, tool_id: str, kwargs: dict[str, Any], progress: ExecutionContext
+    ) -> Any:
         # Serialize before sending; an invalid argument cannot poison the pipe.
         if self._broken.is_set():
             raise _WorkerLost("Resident worker disconnected")
         payload = pickle.dumps((tool_id, kwargs))
         try:
             self._connection.send_bytes(payload)
-            ok, result = pickle.loads(self._connection.recv_bytes())
+            while True:
+                ok, result = pickle.loads(self._connection.recv_bytes())
+                if ok != "progress":
+                    break
+                progress._emit(result)
         except (EOFError, OSError) as exc:
             self._broken.set()
             raise _WorkerLost("Resident worker disconnected") from exc
@@ -111,8 +137,8 @@ class _PipeWorker:
         *,
         queue_timeout: float | None = None,
         execution_timeout: float | None = None,
-    ) -> Future:
-        future: Future = Future()
+    ) -> _ProgressFuture:
+        future = _ProgressFuture()
         submitted = time.monotonic()
         with self._lock:
             if self._closed:
@@ -147,7 +173,7 @@ class _PipeWorker:
 
     def _run(
         self,
-        future: Future,
+        future: _ProgressFuture,
         tool_id: str,
         kwargs: dict[str, Any],
         submitted: float,
@@ -181,7 +207,7 @@ class _PipeWorker:
         error = None
         result = None
         try:
-            result = self._exchange(tool_id, kwargs)
+            result = self._exchange(tool_id, kwargs, future._progress_context)
         except BaseException as exc:
             error = exc
         finally:
