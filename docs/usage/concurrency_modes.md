@@ -7,7 +7,7 @@
 
 ## Overview
 
-ToolRegistry provides **three execution backends** and both **sync and async** entry points. The calling interface (sync/async) and the execution backend (inline/thread/process) are orthogonal — you pick the interface based on your context, and each tool resolves to its natural backend automatically.
+ToolRegistry provides **inline, thread, process, persistent native-coroutine, and opt-in resident execution**, with both **sync and async** entry points. The calling interface and execution mechanism are independent — you pick the interface based on your context, and each tool resolves its routing automatically.
 
 ### Backends
 
@@ -16,15 +16,17 @@ ToolRegistry provides **three execution backends** and both **sync and async** e
 | **Inline** | `InlineBackend` | None | ✅ async path (`wait_for`) | MCP, OpenAPI, tools already isolated externally |
 | **Thread** | `ThreadBackend` | Thread | ✅ `Future.result(t)` | Sync callers, timeout enforcement, shared-memory tasks |
 | **Process** | `ProcessPoolBackend` | Process | ✅ `Future.result(t)` | CPU isolation, fault isolation (cloudpickle) |
+| **Native async** | persistent runtime | Shared event loop | ✅ bounded wait | Eligible native coroutines without inline/process affinity |
+| **Resident** | opt-in worker group | Resident process | ✅ queue/execution deadlines | Fixed tool snapshots, direct IPC, worker affinity |
 
 ### Entry Points
 
 | Entry Point | Returns | Backend default |
 |-------------|---------|----------------|
 | `invoke(name, kwargs)` | `ToolCallResult \| ErrorResult` | Inline tools → thread; others → inline |
-| `ainvoke(name, kwargs)` | `ToolCallResult \| ErrorResult` | Inline tools → inline (native `await`) |
+| `ainvoke(name, kwargs)` | `ToolCallResult \| ErrorResult` | Inline tools → caller loop; eligible async natives → persistent runtime |
 | `execute_tool_calls(tcs)` | `ResultList` | Per-tool: `natural_backend` → registry default (`process`) |
-| `aexecute_tool_calls(tcs)` | `ResultList` | Per-tool: inline tools overlap on caller's loop |
+| `aexecute_tool_calls(tcs)` | `ResultList` | Per-tool: inline tools use caller loop; eligible async natives use persistent runtime |
 
 All four entry points return structured `Result` types and **never raise** for access-control failures (missing, disabled, denied) — they return `ErrorResult` instead.
 
@@ -56,7 +58,7 @@ registry.register(tool)
 
 ### `ainvoke`
 
-Async counterpart to `invoke()`. For inline-resolved tools (MCP, OpenAPI, async native functions), the coroutine is awaited directly on the caller's event loop — no thread hop, no `asyncio.run()`:
+Async counterpart to `invoke()`. For inline-resolved tools (MCP, OpenAPI), the coroutine is awaited directly on the caller's event loop — no thread hop, no `asyncio.run()`. Eligible native async functions use the persistent runtime unless inline or process affinity requires otherwise:
 
 ```python
 result = await registry.ainvoke("mcp_tool", {"query": "hello"})
@@ -65,7 +67,7 @@ assert isinstance(result, ToolCallResult)
 
 ### `aexecute_tool_calls`
 
-Async batch execution via `asyncio.gather`. Inline tools overlap on the caller's loop; pool-backed tools submit and `await handle.result_async()`:
+Async batch execution via `asyncio.gather`. Inline tools overlap on the caller's loop, eligible async natives use the persistent runtime, and pool-backed tools submit and `await handle.result_async()`:
 
 ```python
 results = await registry.aexecute_tool_calls(tool_calls)
@@ -124,7 +126,7 @@ Uses a process pool with **cloudpickle** serialization for true parallelism.
 **Limitations:**
 
 - Higher overhead from inter-process communication
-- No cooperative cancellation
+- Caller-owned execution contexts are not shared across processes; use execution deadlines and worker-loss recovery
 - Functions and arguments must be picklable
 - Tool results must be picklable too — they are pickled back from the worker. A result that cannot be pickled (a generator, a lambda, a live connection) surfaces as `UnpicklableResultError`, naming the process backend; the parent's JSON encoder never sees the value. The thread backend skips the pickling step but still requires an encodable result, so switching backends only helps for a value that pickles poorly but encodes fine.
 - MCP/OpenAPI tools **cannot** use this backend (live connections are non-picklable)

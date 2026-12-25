@@ -16,6 +16,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-25
+
+### Added
+
+- **Stable consumer facades**: `toolregistry.api` exposes the concrete entry points and `toolregistry.contracts.*` exposes shared types and extension protocols, with `SURFACE_VERSION = 1`. These are identity-preserving re-exports; existing imports remain supported.
+- **Shareable execution resources**: optional `ExecutionEngine` ownership lets registries share lazily created pools. The creator owns shutdown; borrowing registries do not shut down its pools.
+- **Persistent native coroutine execution**: eligible async tools use a persistent runtime with bounded admission, loop reuse, teardown and reentry protection. Inline tools retain caller-loop and connection affinity.
+- **Resident execution**: opt-in worker groups use fixed registration snapshots, direct IPC, bounded admission, queue/execution deadlines, cancellation and broken-worker recovery, with bounded elastic/detached workers.
+- **Progressive results**: progress and partial results are unified across inline, thread, native async, process and resident IPC execution. Observation retains at most 64 recent events and supports unsubscribe.
+
+### Changed
+
+- **Centralized routing and lifecycle**: callable kind, worker placement and completion mode are resolved independently. Handle running/cancellation semantics and pool recovery are corrected; ambiguous worker failures are never replayed, and a wait timeout does not imply execution cancellation.
+- **Lower execution overhead**: supervisor dispatch, lazy `ExecutionContext` allocation, direct framed IPC, reusable serialization buffers and contiguous partial writes reduce hot-path overhead. Resident state is not migrated implicitly, and detached execution releases scheduling capacity rather than physical resources.
+
+### Validation
+
+- Final Core master on lambda10: **2606 passed, 16 skipped**. Server #316 against that Core master: **2380 passed, 57 skipped**, Core-master canary **278 passed, 4 skipped**, and targeted disconnect/progress/async/cancellation **35/35** over five repetitions.
+- Final-tree lambda10 A/B microbenchmarks (`0acbbf7` → `e63d325`, 3 alternating rounds) measured 1.52x-1.92x faster 1 MiB resident IPC, near-parity small-payload/progress paths, and 1.05x-1.07x resident dispatch throughput; all correctness and digest checks passed. Framed IPC retains at most 8 MiB per buffer and releases larger temporary buffers. These are microbenchmarks, not end-to-end production claims; methodology and earlier per-change results are in `design/execution-contract.md`.
+
+
 ## [0.22.2] - 2026-12-24
 
 ### Added

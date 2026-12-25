@@ -60,7 +60,7 @@ Features:
 - True parallel execution across processes
 - Cloudpickle serialization for function transport
 - Automatic async-to-sync wrapping
-- Hard cancel via `future.cancel()` (no cooperative cancellation)
+- Execution deadlines and worker-loss recovery; caller-owned contexts are not shared across processes
 - Results are pickled back from the worker; a result that cannot be pickled raises `UnpicklableResultError` (exported from `toolregistry.executor`) explaining the process boundary instead of a bare `pickle` error
 
 ## ExecutionContext
@@ -98,6 +98,7 @@ The process backend cannot share a context across processes, so it ignores `cont
 | `cancelled` | Property: `True` if cancellation was requested |
 | `check_cancelled()` | Raises `CancelledError` if cancelled |
 | `report_progress(fraction, message, detail)` | Emit a progress update |
+| `report_result(detail)` | Emit a partial result without completing execution |
 
 ## ExecutionHandle
 
@@ -105,7 +106,8 @@ Returned by `backend.submit()`. Controls and observes a running execution.
 
 | Method | Description |
 |--------|-------------|
-| `result(timeout)` | Block until result or timeout |
+| `result(timeout)` | Block until result or timeout; timeout does not cancel execution |
+| `result_async(timeout)` | Await the result without blocking the event loop |
 | `cancel()` | Request cancellation |
 | `status()` | Return `HandleStatus` (PENDING, RUNNING, COMPLETED, FAILED, CANCELLED) |
 | `on_progress(callback)` | Register a progress listener |
@@ -125,6 +127,14 @@ class MyBackend:
     def shutdown(self, wait=True) -> None:
         ...
 ```
+
+## ExecutionEngine and progressive observation
+
+`toolregistry.api.ExecutionEngine` can own pools shared by multiple registries. The creator owns shutdown; borrowing registries do not shut down those pools. `toolregistry.api` and `toolregistry.contracts.*` provide stable re-export facades without changing existing import paths.
+
+Eligible native coroutines use a persistent runtime. Opt-in resident worker groups preserve fixed registration snapshots and connection affinity, with bounded admission, deadlines, cancellation and broken-worker recovery. Resident state is not migrated implicitly, and ambiguous worker failures are never replayed.
+
+`ExecutionContext.report_result()` emits partial results alongside progress. Observers are synchronous and should be short; `on_progress()` returns an unsubscribe function where supported. Late observation retains at most 64 events and is not a durable or lossless log.
 
 ## Integration with ToolRegistry
 
