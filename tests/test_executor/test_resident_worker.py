@@ -239,3 +239,294 @@ def test_supervisor_deadline_reuse_and_late_progress():
         assert [event.detail for event in events] == ["early"]
     finally:
         engine.shutdown(wait=True)
+
+
+def test_direct_large_payload_and_progress_order():
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    payload = bytes(range(256)) * (1024 * 1024 // 256)
+
+    def echo(data):
+        return data
+
+    def emit(_ctx, data):
+        _ctx.report_result({"phase": "progress", "data": data})
+        return data
+
+    backend = _DirectResidentWorkerBackend({"echo": echo, "emit": emit})
+    try:
+        for _ in range(2):
+            handle = backend._submit_registered("echo", {"data": payload})
+            assert handle.result(30) == payload
+        events = []
+        handle = backend._submit_registered("emit", {"data": payload})
+        handle.on_progress(lambda event: events.append(event.detail))
+        assert handle.result(30) == payload
+        assert events == [{"phase": "progress", "data": payload}]
+    finally:
+        backend.shutdown()
+
+
+def test_direct_unpicklable_argument_keeps_worker_usable():
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    backend = _DirectResidentWorkerBackend({"echo": lambda value: value})
+    try:
+        with pytest.raises(Exception):
+            backend._submit_registered("echo", {"value": lambda: None}).result(10)
+        assert backend._submit_registered("echo", {"value": "ok"}).result(10) == "ok"
+    finally:
+        backend.shutdown()
+
+
+def test_direct_unpicklable_result_raises_actionable_error():
+    import threading
+
+    from toolregistry.executor._process_backend import UnpicklableResultError
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    def bad():
+        return threading.Lock()
+
+    backend = _DirectResidentWorkerBackend({"bad": bad, "echo": lambda v: v})
+    try:
+        with pytest.raises(UnpicklableResultError):
+            backend._submit_registered("bad", {}).result(10)
+        assert backend._submit_registered("echo", {"v": 7}).result(10) == 7
+    finally:
+        backend.shutdown()
+
+
+def test_ipc_channel_fallback_framing(monkeypatch):
+    import multiprocessing
+
+    from toolregistry.executor import _ipc_transport
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    monkeypatch.setattr(_ipc_transport, "_RAW_FD_SUPPORTED", False)
+    monkeypatch.setattr(_ipc_transport, "_SMALL_FRAME_LIMIT", 64)
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        first = {"payload": b"x" * 4096}
+        sender.send_obj(first)
+        assert receiver.recv_obj() == first
+        sender.send_obj({"small": 1})
+        assert receiver.recv_obj() == {"small": 1}
+    finally:
+        left.close()
+        right.close()
+
+
+def test_ipc_channel_releases_large_buffers(monkeypatch):
+    import multiprocessing
+
+    from toolregistry.executor import _ipc_transport
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    monkeypatch.setattr(_ipc_transport, "_MAX_RETAINED_BUFFER", 64)
+    monkeypatch.setattr(_ipc_transport, "_SMALL_FRAME_LIMIT", 64)
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        large = {"payload": b"z" * 1024}
+        sender.send_obj(large)
+        assert receiver.recv_obj() == large
+        assert len(sender._send_buffer) == _ipc_transport._HEADER.size
+        assert sender._pending_payload is None
+        assert len(receiver._recv_buffer) <= 64
+        small = {"ok": 1}
+        sender.send_obj(small)
+        assert receiver.recv_obj() == small
+    finally:
+        left.close()
+        right.close()
+
+
+def test_ipc_channel_pipelined_small_frames():
+    import multiprocessing
+
+    from toolregistry.executor._ipc_transport import _IPCChannel
+    from toolregistry.executor._types import ProgressReport
+
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        frames = [("progress", ProgressReport(detail=i)) for i in range(64)]
+        frames.append((True, {"payload": b"x" * 128}))
+        for frame in frames:
+            sender.send_obj(frame)
+        assert [receiver.recv_obj() for _ in frames] == frames
+    finally:
+        left.close()
+        right.close()
+
+
+def test_ipc_channel_mixed_small_and_large_frames(monkeypatch):
+    import multiprocessing
+
+    from toolregistry.executor import _ipc_transport
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    monkeypatch.setattr(_ipc_transport, "_SMALL_FRAME_LIMIT", 64)
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        frames = [
+            {"ok": 1},
+            {"payload": b"z" * 1024},
+            (True, b"x" * 16),
+            {"payload": b"y" * 2048},
+            ("progress", {"index": 3}),
+        ]
+        for frame in frames:
+            sender.send_obj(frame)
+        assert [receiver.recv_obj() for _ in frames] == frames
+    finally:
+        left.close()
+        right.close()
+
+
+class _SlottedPayload:
+    __slots__ = ("value", "link")
+
+    def __init__(self, value, link=None):
+        self.value = value
+        self.link = link
+
+
+class _DictPayload:
+    def __init__(self, value, link=None):
+        self.value = value
+        self.link = link
+
+
+def test_ipc_channel_round_trips_cycles_and_custom_objects():
+    import multiprocessing
+
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    cyclic_list = []
+    cyclic_list.append(cyclic_list)
+    cyclic_dict = {}
+    cyclic_dict["self"] = cyclic_dict
+    slotted = _SlottedPayload("a")
+    slotted.link = slotted
+    dict_obj = _DictPayload({"nested": cyclic_list})
+    dict_obj.link = cyclic_dict
+    payload = {
+        "cycles": [cyclic_list, cyclic_dict],
+        "slotted": slotted,
+        "dict": dict_obj,
+    }
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        sender.send_obj(payload)
+        value = receiver.recv_obj()
+        assert value["slotted"] is value["slotted"].link
+        assert value["dict"].link["self"] is value["dict"].link
+        assert value["cycles"][0][0] is value["cycles"][0]
+        assert value["cycles"][1]["self"] is value["cycles"][1]
+        assert value["dict"].value["nested"][0] is value["cycles"][0]
+    finally:
+        left.close()
+        right.close()
+
+
+def test_ipc_channel_raw_and_fallback_wire_compatibility(monkeypatch):
+    import multiprocessing
+
+    from toolregistry.executor import _ipc_transport
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    if not _ipc_transport._RAW_FD_SUPPORTED:
+        pytest.skip("raw fd transport is not supported on this platform")
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        frames = [
+            {"small": b"x" * 32},
+            {"large": b"y" * (64 * 1024)},
+            ("progress", {"index": 1}),
+        ]
+        sender = _IPCChannel(left)
+        monkeypatch.setattr(_ipc_transport, "_RAW_FD_SUPPORTED", False)
+        receiver = _IPCChannel(right)
+        for frame in frames:
+            sender.send_obj(frame)
+            assert receiver.recv_obj() == frame
+
+        fallback_sender = _IPCChannel(right)
+        monkeypatch.setattr(_ipc_transport, "_RAW_FD_SUPPORTED", True)
+        raw_receiver = _IPCChannel(left)
+        for frame in frames:
+            fallback_sender.send_obj(frame)
+            assert raw_receiver.recv_obj() == frame
+    finally:
+        left.close()
+        right.close()
+
+
+def test_ipc_channel_fallback_large_and_pipelined_frames(monkeypatch):
+    import multiprocessing
+
+    from toolregistry.executor import _ipc_transport
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    monkeypatch.setattr(_ipc_transport, "_RAW_FD_SUPPORTED", False)
+    monkeypatch.setattr(_ipc_transport, "_SMALL_FRAME_LIMIT", 64)
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        frames = [{"payload": b"a" * 1024}, ("progress", {"i": 1}), {"ok": 2}]
+        for frame in frames:
+            sender.send_obj(frame)
+        assert [receiver.recv_obj() for _ in frames] == frames
+    finally:
+        left.close()
+        right.close()
+
+
+def test_ipc_channel_handles_partial_writes(monkeypatch):
+    import multiprocessing
+    import os
+
+    from toolregistry.executor import _ipc_transport
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    if not _ipc_transport._RAW_FD_SUPPORTED:
+        pytest.skip("raw fd transport is not supported on this platform")
+    original_writev = os.writev
+
+    def limited_writev(fd, buffers):
+        limited = []
+        remaining = 3
+        for buffer in buffers:
+            view = memoryview(buffer)
+            if len(view) > remaining:
+                limited.append(view[:remaining])
+                break
+            limited.append(view)
+            remaining -= len(view)
+            if not remaining:
+                break
+        return original_writev(fd, limited)
+
+    monkeypatch.setattr(_ipc_transport.os, "writev", limited_writev)
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        frames = [{"small": b"x" * 64}, {"larger": b"y" * 4096}]
+        for frame in frames:
+            sender.send_obj(frame)
+            assert receiver.recv_obj() == frame
+    finally:
+        left.close()
+        right.close()
