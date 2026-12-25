@@ -19,9 +19,20 @@ class _AsyncQueueFull(RuntimeError):
 
 
 class _AsyncHandle(ThreadExecutionHandle):
-    def __init__(self, future, exec_id, ctx, timeout, cancel_task):
+    def __init__(self, future, exec_id, ctx, timeout, cancel_task, runtime_thread):
         super().__init__(future, exec_id, ctx, timeout)
         self._cancel_task = cancel_task
+        self._runtime_thread = runtime_thread
+
+    def result(self, timeout: float | None = None) -> Any:
+        if (
+            threading.current_thread() is self._runtime_thread
+            and not self._future.done()
+        ):
+            raise RuntimeError(
+                "Cannot synchronously wait on the native async runtime thread"
+            )
+        return super().result(timeout)
 
     def cancel(self) -> bool:
         if self._future.done():
@@ -97,7 +108,7 @@ class _AsyncRuntime:
         except BaseException:
             future.cancel()
             raise
-        return _AsyncHandle(future, exec_id, ctx, timeout, request_cancel)
+        return _AsyncHandle(future, exec_id, ctx, timeout, request_cancel, self.thread)
 
     def shutdown(self, wait: bool) -> None:
         async def drain():

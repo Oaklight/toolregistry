@@ -69,3 +69,53 @@ def test_native_async_admission_and_recreation():
         assert backend.submit(task, {}).result(5) == 42
     finally:
         backend.shutdown()
+
+
+def test_native_async_context_exception_and_reentry():
+    import contextvars
+    from toolregistry.executor._async_backend import _AsyncBackend
+
+    backend = _AsyncBackend()
+    value = contextvars.ContextVar("value", default=0)
+
+    async def inner():
+        return value.get()
+
+    async def outer():
+        handle = backend.submit(inner, {})
+        with pytest.raises(RuntimeError, match="synchronously wait"):
+            handle.result()
+        return await handle.result_async()
+
+    async def fail():
+        raise ValueError("expected")
+
+    try:
+        value.set(42)
+        assert backend.submit(outer, {}).result(5) == 42
+        with pytest.raises(ValueError, match="expected"):
+            backend.submit(fail, {}).result(5)
+    finally:
+        backend.shutdown()
+
+
+def test_native_async_concurrent_shutdown():
+    from concurrent.futures import ThreadPoolExecutor
+    from toolregistry.executor._async_backend import _AsyncBackend
+
+    backend = _AsyncBackend()
+
+    async def task():
+        await asyncio.sleep(0.01)
+        return 42
+
+    def run(i):
+        if i % 5 == 0:
+            backend.shutdown(wait=True)
+        return backend.submit(task, {}).result(5)
+
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            assert list(pool.map(run, range(40))) == [42] * 40
+    finally:
+        backend.shutdown()
