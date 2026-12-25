@@ -1,0 +1,47 @@
+import pytest
+
+from toolregistry.executor._types import ExecutionContext
+from toolregistry.executor._inline_backend import InlineBackend
+from toolregistry.executor._thread_backend import ThreadBackend
+from toolregistry.executor._async_backend import _AsyncBackend
+
+
+@pytest.mark.parametrize("backend_type", [InlineBackend, ThreadBackend, _AsyncBackend])
+def test_progressive_results(backend_type):
+    def emit(_ctx: ExecutionContext):
+        _ctx.report_progress(0.5, "working")
+        _ctx.report_result("partial")
+        return "final"
+
+    async def emit_async(_ctx: ExecutionContext):
+        return emit(_ctx)
+
+    backend = backend_type()
+    try:
+        handle = backend.submit(
+            emit_async if backend_type is _AsyncBackend else emit, {}
+        )
+        events = []
+        handle.on_progress(events.append)
+        assert handle.result(5) == "final"
+        assert [(event.kind, event.detail) for event in events] == [
+            ("progress", None),
+            ("result", "partial"),
+        ]
+    finally:
+        backend.shutdown()
+
+
+def test_bounded_late_observation_and_listener_failure():
+    ctx = ExecutionContext()
+    for i in range(100):
+        ctx.report_result(i)
+
+    def fail(event):
+        raise ValueError("observer")
+
+    ctx._add_progress_listener(fail)
+    events = []
+    ctx._add_progress_listener(events.append)
+    ctx.report_result(100)
+    assert [event.detail for event in events] == list(range(36, 101))

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import enum
 import threading
+import logging
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 from collections.abc import Callable
@@ -32,6 +34,7 @@ class ProgressReport:
     fraction: float | None = None
     message: str = ""
     detail: Any = None
+    kind: str = "progress"
 
 
 class ExecutionContext:
@@ -45,6 +48,8 @@ class ExecutionContext:
     def __init__(self) -> None:
         self._cancel_event = threading.Event()
         self._progress_callbacks: list[Callable[[ProgressReport], None]] = []
+        self._progress_lock = threading.RLock()
+        self._recent_progress: deque[ProgressReport] = deque(maxlen=64)
 
     @property
     def cancelled(self) -> bool:
@@ -67,8 +72,24 @@ class ExecutionContext:
     ) -> None:
         """Emit a progress report to all registered listeners."""
         report = ProgressReport(fraction=fraction, message=message, detail=detail)
-        for cb in self._progress_callbacks:
+        self._emit(report)
+
+    def report_result(self, detail: Any) -> None:
+        """Emit a partial result without completing the execution."""
+        self._emit(ProgressReport(detail=detail, kind="result"))
+
+    def _emit(self, report: ProgressReport) -> None:
+        with self._progress_lock:
+            self._recent_progress.append(report)
+            for cb in tuple(self._progress_callbacks):
+                self._notify(cb, report)
+
+    @staticmethod
+    def _notify(cb: Callable[[ProgressReport], None], report: ProgressReport) -> None:
+        try:
             cb(report)
+        except Exception:
+            logging.getLogger(__name__).exception("Execution progress listener failed")
 
     # -- Internal API used by backends --
 
@@ -78,7 +99,10 @@ class ExecutionContext:
 
     def _add_progress_listener(self, cb: Callable[[ProgressReport], None]) -> None:
         """Register a progress callback (called by handle)."""
-        self._progress_callbacks.append(cb)
+        with self._progress_lock:
+            self._progress_callbacks.append(cb)
+            for report in tuple(self._recent_progress):
+                self._notify(cb, report)
 
 
 class CancelledError(Exception):
