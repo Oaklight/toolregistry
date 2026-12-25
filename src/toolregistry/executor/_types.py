@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import enum
-import threading
 import logging
+import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
-from collections.abc import Callable
+
+_LOGGER = logging.getLogger(__name__)
+
+# Serializes first-use creation of lazily allocated progress and cancellation
+# primitives on an ExecutionContext.  The lock is only taken when the state is
+# first needed; the normal path is a plain attribute read.
+_INIT_LOCK = threading.Lock()
 
 
 class HandleStatus(str, enum.Enum):
@@ -21,7 +28,7 @@ class HandleStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-@dataclass
+@dataclass(slots=True)
 class ProgressReport:
     """Progress update emitted by a running tool function.
 
@@ -37,6 +44,17 @@ class ProgressReport:
     kind: str = "progress"
 
 
+class _ProgressState:
+    """Progress history and observers, allocated on first use."""
+
+    __slots__ = ("callbacks", "lock", "recent")
+
+    def __init__(self) -> None:
+        self.callbacks: list[Callable[[ProgressReport], None]] | None = None
+        self.lock = threading.RLock()
+        self.recent: deque[ProgressReport] | None = None
+
+
 class ExecutionContext:
     """Cooperative cancellation and progress reporting handle.
 
@@ -45,23 +63,47 @@ class ExecutionContext:
     their signature. The backend will auto-inject it.
     """
 
+    __slots__ = (
+        "_cancel_event_obj",
+        "_cancel_requested",
+        "_progress",
+        "__weakref__",
+    )
+
     def __init__(self) -> None:
-        self._cancel_event = threading.Event()
-        self._progress_callbacks: list[Callable[[ProgressReport], None]] = []
-        self._progress_lock = threading.RLock()
-        self._recent_progress: deque[ProgressReport] = deque(maxlen=64)
+        self._cancel_requested = False
+        self._cancel_event_obj: threading.Event | None = None
+        self._progress: _ProgressState | None = None
 
     @property
     def cancelled(self) -> bool:
         """Check if cancellation has been requested."""
-        return self._cancel_event.is_set()
+        if self._cancel_requested:
+            return True
+        event = self._cancel_event_obj
+        return event is not None and event.is_set()
+
+    @property
+    def _cancel_event(self) -> threading.Event:
+        """Return the cancellation event, creating it on first access."""
+        event = self._cancel_event_obj
+        if event is None:
+            with _INIT_LOCK:
+                event = self._cancel_event_obj
+                if event is None:
+                    event = threading.Event()
+                    self._cancel_event_obj = event
+                    if self._cancel_requested:
+                        event.set()
+        return event
 
     def check_cancelled(self) -> None:
         """Raise ``CancelledError`` if cancellation was requested.
 
         Cooperative tool functions should call this periodically.
         """
-        if self._cancel_event.is_set():
+        event = self._cancel_event_obj
+        if self._cancel_requested or (event is not None and event.is_set()):
             raise CancelledError("Execution was cancelled")
 
     def report_progress(
@@ -71,45 +113,87 @@ class ExecutionContext:
         detail: Any = None,
     ) -> None:
         """Emit a progress report to all registered listeners."""
-        report = ProgressReport(fraction=fraction, message=message, detail=detail)
-        self._emit(report)
+        self._emit(ProgressReport(fraction, message, detail))
 
     def report_result(self, detail: Any) -> None:
         """Emit a partial result without completing the execution."""
-        self._emit(ProgressReport(detail=detail, kind="result"))
+        self._emit(ProgressReport(None, "", detail, "result"))
+
+    def _ensure_progress(self) -> _ProgressState:
+        state = self._progress
+        if state is None:
+            with _INIT_LOCK:
+                state = self._progress
+                if state is None:
+                    state = _ProgressState()
+                    self._progress = state
+        return state
 
     def _emit(self, report: ProgressReport) -> None:
-        with self._progress_lock:
-            self._recent_progress.append(report)
-            for cb in tuple(self._progress_callbacks):
-                self._notify(cb, report)
-
-    @staticmethod
-    def _notify(cb: Callable[[ProgressReport], None], report: ProgressReport) -> None:
+        state = self._progress
+        if state is None:
+            state = self._ensure_progress()
+        lock = state.lock
+        lock.acquire()
         try:
-            cb(report)
-        except Exception:
-            logging.getLogger(__name__).exception("Execution progress listener failed")
+            recent = state.recent
+            if recent is None:
+                recent = deque(maxlen=64)
+                state.recent = recent
+            recent.append(report)
+            callbacks = state.callbacks
+            if not callbacks:
+                return
+            if len(callbacks) == 1:
+                cb = callbacks[0]
+                try:
+                    cb(report)
+                except Exception:
+                    _LOGGER.exception("Execution progress listener failed")
+                return
+            for cb in tuple(callbacks):
+                try:
+                    cb(report)
+                except Exception:
+                    _LOGGER.exception("Execution progress listener failed")
+        finally:
+            lock.release()
 
     # -- Internal API used by backends --
 
     def _request_cancel(self) -> None:
         """Signal cancellation (called by backend/handle)."""
-        self._cancel_event.set()
+        self._cancel_requested = True
+        event = self._cancel_event_obj
+        if event is not None:
+            event.set()
 
     def _add_progress_listener(
         self, cb: Callable[[ProgressReport], None]
     ) -> Callable[[], None]:
         """Register a progress callback (called by handle)."""
-        with self._progress_lock:
-            self._progress_callbacks.append(cb)
-            for report in tuple(self._recent_progress):
-                self._notify(cb, report)
+        state = self._progress
+        if state is None:
+            state = self._ensure_progress()
+        with state.lock:
+            callbacks = state.callbacks
+            if callbacks is None:
+                callbacks = []
+                state.callbacks = callbacks
+            callbacks.append(cb)
+            recent = state.recent
+            if recent:
+                for report in tuple(recent):
+                    try:
+                        cb(report)
+                    except Exception:
+                        _LOGGER.exception("Execution progress listener failed")
 
         def unsubscribe() -> None:
-            with self._progress_lock:
-                if cb in self._progress_callbacks:
-                    self._progress_callbacks.remove(cb)
+            with state.lock:
+                current = state.callbacks
+                if current is not None and cb in current:
+                    current.remove(cb)
 
         return unsubscribe
 

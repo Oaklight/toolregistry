@@ -56,6 +56,26 @@ class TestExecutionContext:
         with pytest.raises(CancelledError):
             ctx.check_cancelled()
 
+    def test_request_cancel_before_event_access(self):
+        ctx = ExecutionContext()
+        ctx._request_cancel()
+        assert ctx._cancel_event.is_set()
+        assert ctx._cancel_event.wait(timeout=1.0)
+
+    def test_cancel_event_identity_and_wakeup(self):
+        ctx = ExecutionContext()
+        event = ctx._cancel_event
+        assert ctx._cancel_event is event
+        ctx._request_cancel()
+        assert event.is_set()
+
+    def test_cancel_event_external_set_is_observed(self):
+        ctx = ExecutionContext()
+        ctx._cancel_event.set()
+        assert ctx.cancelled is True
+        with pytest.raises(CancelledError):
+            ctx.check_cancelled()
+
     def test_report_progress_calls_listeners(self):
         ctx = ExecutionContext()
         received = []
@@ -77,3 +97,43 @@ class TestExecutionContext:
         ctx.report_progress(message="test")
         assert len(a) == 1
         assert len(b) == 1
+
+    def test_reentrant_listener_addition_keeps_order(self):
+        ctx = ExecutionContext()
+        events = []
+
+        def first(event):
+            events.append(("first", event.detail))
+            if event.detail == 1:
+                ctx._add_progress_listener(
+                    lambda item: events.append(("second", item.detail))
+                )
+
+        ctx._add_progress_listener(first)
+        ctx.report_result(1)
+        ctx.report_result(2)
+        assert events == [
+            ("first", 1),
+            ("second", 1),
+            ("first", 2),
+            ("second", 2),
+        ]
+
+    def test_reentrant_emit_keeps_history_order(self):
+        ctx = ExecutionContext()
+        seen = []
+        fired = False
+
+        def observer(event):
+            nonlocal fired
+            seen.append(event.detail)
+            if event.detail == 0 and not fired:
+                fired = True
+                ctx.report_result(1)
+
+        ctx._add_progress_listener(observer)
+        ctx.report_result(0)
+        assert seen == [0, 1]
+        late = []
+        ctx._add_progress_listener(late.append)
+        assert [event.detail for event in late] == [0, 1]
