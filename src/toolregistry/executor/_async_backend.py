@@ -14,10 +14,25 @@ from ._thread_backend import ThreadExecutionHandle
 from ._types import ExecutionContext
 
 
+class _AsyncQueueFull(RuntimeError):
+    """Native async runtime admission limit reached."""
+
+
 class _AsyncHandle(ThreadExecutionHandle):
-    def __init__(self, future, exec_id, ctx, timeout, cancel_task):
+    def __init__(self, future, exec_id, ctx, timeout, cancel_task, runtime_thread):
         super().__init__(future, exec_id, ctx, timeout)
         self._cancel_task = cancel_task
+        self._runtime_thread = runtime_thread
+
+    def result(self, timeout: float | None = None) -> Any:
+        if (
+            threading.current_thread() is self._runtime_thread
+            and not self._future.done()
+        ):
+            raise RuntimeError(
+                "Cannot synchronously wait on the native async runtime thread"
+            )
+        return super().result(timeout)
 
     def cancel(self) -> bool:
         if self._future.done():
@@ -28,7 +43,8 @@ class _AsyncHandle(ThreadExecutionHandle):
 
 
 class _AsyncRuntime:
-    def __init__(self) -> None:
+    def __init__(self, capacity: int) -> None:
+        self._slots = threading.BoundedSemaphore(capacity)
         self.loop = asyncio.new_event_loop()
         self.tasks: set[asyncio.Task] = set()
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -44,7 +60,10 @@ class _AsyncRuntime:
             self.loop.close()
 
     def submit(self, fn, kwargs, exec_id, ctx, timeout):
+        if not self._slots.acquire(blocking=False):
+            raise _AsyncQueueFull("Native async runtime admission limit reached")
         future: Future = Future()
+        future.add_done_callback(lambda _: self._slots.release())
         task: asyncio.Task | None = None
         cancel_requested = False
 
@@ -84,8 +103,12 @@ class _AsyncRuntime:
             except RuntimeError:
                 pass
 
-        self.loop.call_soon_threadsafe(start)
-        return _AsyncHandle(future, exec_id, ctx, timeout, request_cancel)
+        try:
+            self.loop.call_soon_threadsafe(start)
+        except BaseException:
+            future.cancel()
+            raise
+        return _AsyncHandle(future, exec_id, ctx, timeout, request_cancel, self.thread)
 
     def shutdown(self, wait: bool) -> None:
         async def drain():
@@ -102,7 +125,10 @@ class _AsyncRuntime:
 
 
 class _AsyncBackend:
-    def __init__(self) -> None:
+    def __init__(self, capacity: int = 256) -> None:
+        if capacity < 1:
+            raise ValueError("capacity must be positive")
+        self._capacity = capacity
         self._lock = threading.Lock()
         self._runtime: _AsyncRuntime | None = None
 
@@ -125,7 +151,7 @@ class _AsyncBackend:
             kwargs = {**kwargs, "_ctx": ctx}
         with self._lock:
             if self._runtime is None:
-                self._runtime = _AsyncRuntime()
+                self._runtime = _AsyncRuntime(self._capacity)
             return self._runtime.submit(
                 fn, kwargs, execution_id or uuid.uuid4().hex, ctx, timeout
             )

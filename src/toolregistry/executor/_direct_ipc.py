@@ -13,7 +13,7 @@ from multiprocessing.connection import Connection
 from typing import Any
 
 from ._process_backend import ProcessExecutionHandle, UnpicklableResultError
-from ._resident_worker import _initialize_tools, _invoke_resident
+from ._resident_worker import _close_resident_loop, _initialize_tools, _invoke_resident
 
 
 class _WorkerLost(BrokenProcessPool):
@@ -59,7 +59,10 @@ def _serve(connection: Connection, serialized: bytes) -> None:
                 payload = pickle.dumps((False, UnpicklableResultError(str(exc))))
             connection.send_bytes(payload)
     finally:
-        connection.close()
+        try:
+            _close_resident_loop()
+        finally:
+            connection.close()
 
 
 class _PipeWorker:
@@ -217,15 +220,20 @@ class _PipeWorker:
             self._finish_shutdown()
         else:
             self._dispatcher.shutdown(wait=False, cancel_futures=True)
-            self._process.kill()
+            with self._lock:
+                self._process.kill()
             threading.Thread(target=self._finish_shutdown, daemon=True).start()
 
     def _finish_shutdown(self) -> None:
-        self._dispatcher.shutdown(wait=True)
-        self._connection.close()
-        self._process.join()
-        self._process.close()
-        self._finished.set()
+        try:
+            self._dispatcher.shutdown(wait=True)
+            self._connection.close()
+            with self._lock:
+                while self._process.exitcode is None:
+                    self._process.join()
+                self._process.close()
+        finally:
+            self._finished.set()
 
 
 class _DirectIPCGroup:

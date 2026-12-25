@@ -196,3 +196,22 @@ def test_elastic_detachment():
         assert long.result(5) is None
     finally:
         engine.shutdown(wait=True)
+
+
+def test_resident_async_loop_affinity():
+    import asyncio
+
+    loops = []
+
+    async def check():
+        loop = asyncio.get_running_loop()
+        loops.append(loop)
+        return all(previous is loop for previous in loops)
+
+    engine = ExecutionEngine()
+    try:
+        engine._register_worker_group("async", {"check": check})
+        for _ in range(3):
+            assert engine._submit_registered("async", "check", {}).result(10)
+    finally:
+        engine.shutdown(wait=True)

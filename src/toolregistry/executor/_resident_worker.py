@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import atexit
 import multiprocessing
 import pickle
 from collections.abc import Callable
@@ -16,6 +17,26 @@ from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 
 
 _resident_tools: dict[str, Callable[..., Any]] = {}
+_resident_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _close_resident_loop() -> None:
+    global _resident_loop
+    loop, _resident_loop = _resident_loop, None
+    if loop is not None:
+        try:
+            pending = asyncio.all_tasks(loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                loop.run_until_complete(
+                    asyncio.gather(*pending, return_exceptions=True)
+                )
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.run_until_complete(loop.shutdown_default_executor())
+        finally:
+            loop.close()
+            asyncio.set_event_loop(None)
 
 
 def _initialize_tools(serialized: bytes) -> None:
@@ -26,7 +47,12 @@ def _initialize_tools(serialized: bytes) -> None:
 def _invoke_resident(tool_id: str, kwargs: dict[str, Any]) -> Any:
     result = _resident_tools[tool_id](**kwargs)
     if inspect.iscoroutine(result):
-        return asyncio.run(result)
+        global _resident_loop
+        if _resident_loop is None:
+            _resident_loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(_resident_loop)
+            atexit.register(_close_resident_loop)
+        return _resident_loop.run_until_complete(result)
     return result
 
 
