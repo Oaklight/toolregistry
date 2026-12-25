@@ -239,3 +239,104 @@ def test_supervisor_deadline_reuse_and_late_progress():
         assert [event.detail for event in events] == ["early"]
     finally:
         engine.shutdown(wait=True)
+
+
+def test_direct_large_payload_and_progress_order():
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    payload = bytes(range(256)) * (1024 * 1024 // 256)
+
+    def echo(data):
+        return data
+
+    def emit(_ctx, data):
+        _ctx.report_result({"phase": "progress", "data": data})
+        return data
+
+    backend = _DirectResidentWorkerBackend({"echo": echo, "emit": emit})
+    try:
+        for _ in range(2):
+            handle = backend._submit_registered("echo", {"data": payload})
+            assert handle.result(30) == payload
+        events = []
+        handle = backend._submit_registered("emit", {"data": payload})
+        handle.on_progress(lambda event: events.append(event.detail))
+        assert handle.result(30) == payload
+        assert events == [{"phase": "progress", "data": payload}]
+    finally:
+        backend.shutdown()
+
+
+def test_direct_unpicklable_argument_keeps_worker_usable():
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    backend = _DirectResidentWorkerBackend({"echo": lambda value: value})
+    try:
+        with pytest.raises(Exception):
+            backend._submit_registered("echo", {"value": lambda: None}).result(10)
+        assert backend._submit_registered("echo", {"value": "ok"}).result(10) == "ok"
+    finally:
+        backend.shutdown()
+
+
+def test_direct_unpicklable_result_raises_actionable_error():
+    import threading
+
+    from toolregistry.executor._process_backend import UnpicklableResultError
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    def bad():
+        return threading.Lock()
+
+    backend = _DirectResidentWorkerBackend({"bad": bad, "echo": lambda v: v})
+    try:
+        with pytest.raises(UnpicklableResultError):
+            backend._submit_registered("bad", {}).result(10)
+        assert backend._submit_registered("echo", {"v": 7}).result(10) == 7
+    finally:
+        backend.shutdown()
+
+
+def test_ipc_channel_fallback_framing(monkeypatch):
+    import multiprocessing
+
+    from toolregistry.executor import _ipc_transport
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    monkeypatch.setattr(_ipc_transport, "_RAW_FD_SUPPORTED", False)
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        first = {"payload": b"x" * 4096}
+        sender.send_obj(first)
+        assert receiver.recv_obj() == first
+        sender.send_obj({"small": 1})
+        assert receiver.recv_obj() == {"small": 1}
+    finally:
+        left.close()
+        right.close()
+
+
+def test_ipc_channel_releases_large_buffers(monkeypatch):
+    import multiprocessing
+
+    from toolregistry.executor import _ipc_transport
+    from toolregistry.executor._ipc_transport import _IPCChannel
+
+    monkeypatch.setattr(_ipc_transport, "_MAX_RETAINED_BUFFER", 64)
+    left, right = multiprocessing.get_context("spawn").Pipe()
+    try:
+        sender = _IPCChannel(left)
+        receiver = _IPCChannel(right)
+        large = {"payload": b"z" * 1024}
+        sender.send_obj(large)
+        assert receiver.recv_obj() == large
+        assert len(sender._send_buffer) == _ipc_transport._HEADER.size
+        assert len(receiver._recv_buffer) <= 64
+        small = {"ok": 1}
+        sender.send_obj(small)
+        assert receiver.recv_obj() == small
+    finally:
+        left.close()
+        right.close()

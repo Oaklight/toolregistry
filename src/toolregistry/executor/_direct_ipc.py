@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import heapq
 import multiprocessing
-import pickle
 import threading
 import time
 import uuid
@@ -86,11 +85,14 @@ class _DirectHandle(ProcessExecutionHandle):
 
 
 def _serve(connection: Connection, serialized: bytes) -> None:
+    from ._ipc_transport import _IPCChannel
+
+    channel = _IPCChannel(connection)
     try:
         _initialize_tools(serialized)
         while True:
             try:
-                tool_id, kwargs = connection.recv()
+                tool_id, kwargs = channel.recv_obj()
             except EOFError:
                 return
             try:
@@ -99,18 +101,16 @@ def _serve(connection: Connection, serialized: bytes) -> None:
                     _invoke_resident(
                         tool_id,
                         kwargs,
-                        lambda event: connection.send_bytes(
-                            pickle.dumps(("progress", event))
-                        ),
+                        lambda event: channel.send_obj(("progress", event)),
                     ),
                 )
             except BaseException as exc:
                 reply = (False, exc)
             try:
-                payload = pickle.dumps(reply)
+                channel.encode(reply)
             except Exception as exc:
-                payload = pickle.dumps((False, UnpicklableResultError(str(exc))))
-            connection.send_bytes(payload)
+                channel.encode((False, UnpicklableResultError(str(exc))))
+            channel.write()
     finally:
         try:
             _close_resident_loop()
@@ -162,11 +162,17 @@ class _PipeWorker:
         # Serialize before sending; an invalid argument cannot poison the pipe.
         if self._broken.is_set():
             raise _WorkerLost("Resident worker disconnected")
-        payload = pickle.dumps((tool_id, kwargs))
+        channel = getattr(self, "_ipc_channel", None)
+        if channel is None:
+            from ._ipc_transport import _IPCChannel
+
+            channel = _IPCChannel(self._connection)
+            self._ipc_channel = channel
+        channel.encode((tool_id, kwargs))
         try:
-            self._connection.send_bytes(payload)
+            channel.write()
             while True:
-                ok, result = pickle.loads(self._connection.recv_bytes())
+                ok, result = channel.recv_obj()
                 if ok != "progress":
                     break
                 progress._emit(result)
