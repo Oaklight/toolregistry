@@ -179,9 +179,12 @@ class InlineExecutionHandle(ExecutionHandle):
             raise self._exception
         return self._value
 
-    def on_progress(self, callback: Callable[[ProgressReport], None]) -> None:
+    def on_progress(
+        self, callback: Callable[[ProgressReport], None]
+    ) -> Callable[[], None] | None:
         if self._ctx is not None:
-            self._ctx._add_progress_listener(callback)
+            return self._ctx._add_progress_listener(callback)
+        return None
 
     def _run_sync(self) -> None:
         """Drive execution synchronously.

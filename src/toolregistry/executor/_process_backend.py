@@ -22,7 +22,8 @@ from collections.abc import Callable
 import cloudpickle
 
 from ._protocol import ExecutionHandle
-from ._types import HandleStatus, ProgressReport
+from ._types import HandleStatus, ProgressReport, ExecutionContext
+from ._helpers import should_inject_context
 
 
 class _CallableSerializationError(RuntimeError):
@@ -206,6 +207,7 @@ def _translate_worker_error(exc: BaseException) -> BaseException:
 def _process_worker(
     serialized_fn: bytes,
     kwargs: dict[str, Any],
+    progress_sender=None,
 ) -> Any:
     """Deserialize and execute a function in a worker process.
 
@@ -225,7 +227,14 @@ def _process_worker(
         :class:`UnpicklableResultError`.
     """
     fn = pickle.loads(serialized_fn)
-    return fn(**kwargs)
+    if progress_sender is None:
+        return fn(**kwargs)
+    try:
+        ctx = ExecutionContext()
+        ctx._add_progress_listener(progress_sender.send)
+        return fn(**{**kwargs, "_ctx": ctx})
+    finally:
+        progress_sender.close()
 
 
 class ProcessExecutionHandle(ExecutionHandle):
@@ -243,20 +252,24 @@ class ProcessExecutionHandle(ExecutionHandle):
         timeout: float | None,
     ) -> None:
         self._future = future
+        self._worker_future = future
         self._exec_id = exec_id
         self._timeout = timeout
+        self._progress: ExecutionContext | None = None
 
     @property
     def execution_id(self) -> str:
         return self._exec_id
 
     def cancel(self) -> bool:
-        return self._future.cancel()
+        return self._worker_future.cancel()
 
     def status(self) -> HandleStatus:
-        if self._future.cancelled():
+        if self._worker_future.cancelled():
             return HandleStatus.CANCELLED
-        if self._future.running():
+        if self._worker_future.running() or (
+            self._worker_future.done() and not self._future.done()
+        ):
             return HandleStatus.RUNNING
         if self._future.done():
             exc = self._future.exception(timeout=0)
@@ -293,9 +306,12 @@ class ProcessExecutionHandle(ExecutionHandle):
                 raise translated from e
             raise
 
-    def on_progress(self, callback: Callable[[ProgressReport], None]) -> None:
-        # Process backend does not support progress reporting.
-        pass
+    def on_progress(
+        self, callback: Callable[[ProgressReport], None]
+    ) -> Callable[[], None] | None:
+        if self._progress is not None:
+            return self._progress._add_progress_listener(callback)
+        return None
 
 
 class ProcessPoolBackend:
@@ -303,7 +319,7 @@ class ProcessPoolBackend:
 
     Functions are serialized with cloudpickle, sent to worker processes,
     deserialized, and executed. Provides true parallelism but does not
-    support cooperative cancellation or progress reporting.
+    support cooperative cancellation across processes.
     """
 
     def __init__(self, max_workers: int | None = None) -> None:
@@ -402,6 +418,7 @@ class ProcessPoolBackend:
         # Wrap bare async functions so they can run in the worker process.
         # Tool wrappers (BaseToolWrapper) handle sync/async internally,
         # so only wrap bare async callables passed directly.
+        accepts_context = should_inject_context(fn)
         raw_fn = getattr(fn, "fn", fn)
         if inspect.iscoroutinefunction(raw_fn) and not hasattr(fn, "call_sync"):
             async_fn = fn
@@ -417,12 +434,58 @@ class ProcessPoolBackend:
         except Exception as exc:
             raise _CallableSerializationError(str(exc)) from exc
 
+        if accepts_context:
+            return self._submit_progress_payload(
+                serialized_fn, kwargs, exec_id, timeout
+            )
         return self._submit_payload(
             _process_worker,
             (serialized_fn, kwargs),
             execution_id=exec_id,
             timeout=timeout,
         )
+
+    def _submit_progress_payload(self, serialized_fn, kwargs, exec_id, timeout):
+        receiver, sender = multiprocessing.Pipe(duplex=False)
+        progress = ExecutionContext()
+        try:
+            handle = self._submit_payload(
+                _process_worker,
+                (serialized_fn, kwargs, sender),
+                execution_id=exec_id,
+                timeout=timeout,
+            )
+        except BaseException:
+            receiver.close()
+            sender.close()
+            raise
+        handle._progress = progress
+        worker_future = handle._future
+        drained = Future()
+        handle._future = drained
+        drained.set_running_or_notify_cancel()
+
+        def drain():
+            try:
+                while True:
+                    if receiver.poll(0.05):
+                        progress._emit(receiver.recv())
+                    elif worker_future.done():
+                        break
+            except (EOFError, OSError):
+                pass
+            finally:
+                receiver.close()
+                sender.close()
+            try:
+                drained.set_result(worker_future.result())
+            except BaseException as exc:
+                drained.set_exception(exc)
+
+        threading.Thread(
+            target=drain, daemon=True, name="toolregistry-progress"
+        ).start()
+        return handle
 
     def _submit_payload(
         self,
@@ -431,7 +494,7 @@ class ProcessPoolBackend:
         *,
         execution_id: str | None = None,
         timeout: float | None = None,
-    ) -> ExecutionHandle:
+    ) -> ProcessExecutionHandle:
         exec_id = execution_id or uuid.uuid4().hex
         with self._lock:
             if self._broken:

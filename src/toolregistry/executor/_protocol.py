@@ -54,7 +54,9 @@ class ExecutionHandle(abc.ABC):
         ...
 
     @abc.abstractmethod
-    def on_progress(self, callback: Callable[[ProgressReport], None]) -> None:
+    def on_progress(
+        self, callback: Callable[[ProgressReport], None]
+    ) -> Callable[[], None] | None:
         """Register a callback for progress updates."""
         ...
 
