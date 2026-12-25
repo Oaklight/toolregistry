@@ -150,3 +150,50 @@ def test_slow_consumer_terminal_order(resident):
         assert events == list(range(200))
     finally:
         backend.shutdown()
+
+
+@pytest.mark.parametrize("resident", [False, True])
+def test_progress_then_worker_loss_and_recovery(resident, tmp_path):
+    import os
+    import time
+    from concurrent.futures.process import BrokenProcessPool
+    from toolregistry.executor._process_backend import ProcessPoolBackend
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    marker = tmp_path / "calls"
+
+    def crash(_ctx):
+        with marker.open("a") as f:
+            f.write("once\n")
+        _ctx.report_result("before crash")
+        time.sleep(0.2)
+        os._exit(7)
+
+    def echo():
+        return 42
+
+    backend = (
+        _DirectResidentWorkerBackend({"crash": crash, "echo": echo})
+        if resident
+        else ProcessPoolBackend(max_workers=1)
+    )
+    try:
+        handle = (
+            backend._submit_registered("crash", {})
+            if resident
+            else backend.submit(crash, {})
+        )
+        events = []
+        handle.on_progress(events.append)
+        with pytest.raises(BrokenProcessPool):
+            handle.result(15)
+        assert [event.detail for event in events] == ["before crash"]
+        recovered = (
+            backend._submit_registered("echo", {})
+            if resident
+            else backend.submit(echo, {})
+        )
+        assert recovered.result(15) == 42
+        assert marker.read_text() == "once\n"
+    finally:
+        backend.shutdown()
