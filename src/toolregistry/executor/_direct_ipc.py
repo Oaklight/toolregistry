@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import heapq
 import multiprocessing
 import pickle
 import threading
 import time
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor
+from collections import deque
+from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 from multiprocessing.connection import Connection
-from typing import Any
+from typing import Any, cast
 
-from ._types import ExecutionContext
+from ._types import ExecutionContext, ProgressReport
 from ._process_backend import ProcessExecutionHandle, UnpicklableResultError
 from ._resident_worker import _close_resident_loop, _initialize_tools, _invoke_resident
+
+
+_MAX_PENDING = 256
 
 
 class _WorkerLost(BrokenProcessPool):
@@ -26,25 +31,53 @@ class _QueueFull(RuntimeError):
 
 
 class _ProgressFuture(Future):
-    def __init__(self):
+    """Future that allocates an execution context only when progress is used."""
+
+    def __init__(self) -> None:
         super().__init__()
-        self._progress_context = ExecutionContext()
+        self._ctx: ExecutionContext | None = None
+        self._deadline_token = 0
+
+    @property
+    def _progress_context(self) -> ExecutionContext:
+        ctx = self._ctx
+        if ctx is None:
+            with self._condition:
+                ctx = self._ctx
+                if ctx is None:
+                    ctx = self._ctx = ExecutionContext()
+        return ctx
+
+    def _emit(self, report: ProgressReport) -> None:
+        self._progress_context._emit(report)
 
 
 class _DirectHandle(ProcessExecutionHandle):
     def __init__(
         self,
         future: _ProgressFuture,
-        execution_id: str,
+        execution_id: str | None,
         timeout: float | None,
         worker: _PipeWorker,
     ):
-        super().__init__(future, execution_id, timeout)
+        super().__init__(future, execution_id or "", timeout)
         self._worker = worker
-        self._progress = future._progress_context
+
+    @property
+    def execution_id(self) -> str:
+        exec_id = self._exec_id
+        if not exec_id:
+            with self._future._condition:
+                exec_id = self._exec_id
+                if not exec_id:
+                    exec_id = uuid.uuid4().hex
+                    self._exec_id = exec_id
+        return exec_id
 
     def on_progress(self, callback):
-        return super().on_progress(callback)
+        if self._progress is None:
+            self._progress = cast(_ProgressFuture, self._future)._progress_context
+        return self._progress._add_progress_listener(callback)
 
     def _hard_cancel(self) -> bool:
         if self.cancel():
@@ -99,7 +132,6 @@ class _PipeWorker:
             raise
         finally:
             child.close()
-        self._dispatcher = ThreadPoolExecutor(max_workers=1)
         self._lock = threading.Lock()
         self._closed = False
         self._finished = threading.Event()
@@ -107,7 +139,22 @@ class _PipeWorker:
         self._broken = threading.Event()
         self._active: Future | None = None
         self._abort_reason: BaseException | None = None
-        self._slots = threading.BoundedSemaphore(256)
+        self._queue: deque[
+            tuple[
+                _ProgressFuture, str, dict[str, Any], float, float | None, float | None
+            ]
+        ] = deque()
+        self._dispatch_cond = threading.Condition(self._lock)
+        self._dispatch_thread: threading.Thread | None = None
+        self._dispatch_stop = False
+        self._deadline_cond = threading.Condition(self._lock)
+        self._deadline_heap: list[
+            tuple[float, int, _ProgressFuture, BaseException]
+        ] = []
+        self._deadline_seq = 0
+        self._stale_deadlines = 0
+        self._deadline_thread: threading.Thread | None = None
+        self._deadline_stop = False
 
     def _exchange(
         self, tool_id: str, kwargs: dict[str, Any], progress: ExecutionContext
@@ -139,37 +186,44 @@ class _PipeWorker:
         execution_timeout: float | None = None,
     ) -> _ProgressFuture:
         future = _ProgressFuture()
-        submitted = time.monotonic()
+        submitted = time.monotonic() if queue_timeout is not None else 0.0
         with self._lock:
             if self._closed:
                 raise RuntimeError("Worker is closed")
-            if not self._slots.acquire(blocking=False):
+            if self._pending >= _MAX_PENDING:
                 raise _QueueFull("Resident worker queue is full")
+            if self._dispatch_thread is None:
+                thread = threading.Thread(target=self._dispatch_loop, daemon=True)
+                thread.start()
+                self._dispatch_thread = thread
+            if execution_timeout is not None and self._deadline_thread is None:
+                thread = threading.Thread(target=self._deadline_loop, daemon=True)
+                thread.start()
+                self._deadline_thread = thread
             self._pending += 1
-            try:
-                dispatch = self._dispatcher.submit(
-                    self._run,
-                    future,
-                    tool_id,
-                    kwargs,
-                    submitted,
-                    queue_timeout,
-                    execution_timeout,
-                )
-            except BaseException:
-                self._pending -= 1
-                self._slots.release()
-                raise
-
-        def done(task: Future) -> None:
-            with self._lock:
-                self._pending -= 1
-                self._slots.release()
-            if task.cancelled():
-                future.cancel()
-
-        dispatch.add_done_callback(done)
+            self._queue.append(
+                (future, tool_id, kwargs, submitted, queue_timeout, execution_timeout)
+            )
+            self._dispatch_cond.notify()
         return future
+
+    def _dispatch_loop(self) -> None:
+        while True:
+            with self._lock:
+                while not self._queue and not self._dispatch_stop:
+                    self._dispatch_cond.wait()
+                if not self._queue:
+                    return
+                work = self._queue.popleft()
+            future, tool_id, kwargs, submitted, queue_timeout, execution_timeout = work
+            self._run(
+                future,
+                tool_id,
+                kwargs,
+                submitted,
+                queue_timeout,
+                execution_timeout,
+            )
 
     def _run(
         self,
@@ -180,46 +234,106 @@ class _PipeWorker:
         queue_timeout: float | None,
         execution_timeout: float | None,
     ) -> None:
+        expired = False
+        token = 0
         with self._lock:
             if not future.set_running_or_notify_cancel():
+                self._pending -= 1
                 return
             if (
                 queue_timeout is not None
                 and time.monotonic() - submitted >= queue_timeout
             ):
                 expired = True
+                self._pending -= 1
             else:
-                expired = False
                 self._active = future
                 self._abort_reason = None
+                if execution_timeout is not None:
+                    token = self._schedule_deadline_locked(future, execution_timeout)
         if expired:
             future.set_exception(TimeoutError("Resident queue deadline exceeded"))
             return
-        timer = None
-        if execution_timeout is not None:
-            timer = threading.Timer(
-                execution_timeout,
-                self._abort_running,
-                args=(future, TimeoutError("Resident execution deadline exceeded")),
-            )
-            timer.daemon = True
-            timer.start()
         error = None
         result = None
         try:
-            result = self._exchange(tool_id, kwargs, future._progress_context)
+            progress: Any = future
+            result = self._exchange(tool_id, kwargs, progress)
         except BaseException as exc:
             error = exc
         finally:
             with self._lock:
                 error = self._abort_reason or error
                 self._active = None
-            if timer is not None:
-                timer.cancel()
+                self._pending -= 1
+                if token:
+                    self._cancel_deadline_locked(future, token)
         if error is not None:
             future.set_exception(error)
         else:
             future.set_result(result)
+
+    def _schedule_deadline_locked(
+        self, future: _ProgressFuture, execution_timeout: float
+    ) -> int:
+        self._deadline_seq += 1
+        token = self._deadline_seq
+        future._deadline_token = token
+        deadline = time.monotonic() + execution_timeout
+        heapq.heappush(
+            self._deadline_heap,
+            (
+                deadline,
+                token,
+                future,
+                TimeoutError("Resident execution deadline exceeded"),
+            ),
+        )
+        self._deadline_cond.notify()
+        return token
+
+    def _cancel_deadline_locked(self, future: _ProgressFuture, token: int) -> None:
+        if future._deadline_token != token:
+            return
+        future._deadline_token = 0
+        self._stale_deadlines += 1
+        if self._stale_deadlines > 64 and self._stale_deadlines * 2 > len(
+            self._deadline_heap
+        ):
+            self._deadline_heap = [
+                entry
+                for entry in self._deadline_heap
+                if entry[2]._deadline_token == entry[1]
+            ]
+            heapq.heapify(self._deadline_heap)
+            self._stale_deadlines = 0
+
+    def _deadline_loop(self) -> None:
+        while True:
+            due = None
+            wait_for = None
+            with self._lock:
+                if self._deadline_stop:
+                    return
+                heap = self._deadline_heap
+                now = time.monotonic()
+                while heap:
+                    deadline, token, future, reason = heap[0]
+                    if future._deadline_token != token:
+                        heapq.heappop(heap)
+                        self._stale_deadlines -= 1
+                        continue
+                    if deadline <= now:
+                        heapq.heappop(heap)
+                        future._deadline_token = 0
+                        due = (future, reason)
+                    else:
+                        wait_for = deadline - now
+                    break
+                if due is None:
+                    self._deadline_cond.wait(wait_for)
+                    continue
+            self._abort_running(due[0], due[1])
 
     def _abort_running(
         self, future: Future, reason: BaseException | None = None
@@ -234,6 +348,32 @@ class _PipeWorker:
             self._process.kill()
             return True
 
+    def _join_dispatcher(self) -> None:
+        with self._lock:
+            self._dispatch_stop = True
+            self._dispatch_cond.notify_all()
+            thread = self._dispatch_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()
+
+    def _stop_deadline_loop(self) -> None:
+        with self._lock:
+            self._deadline_stop = True
+            self._deadline_cond.notify_all()
+            thread = self._deadline_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()
+
+    def _cancel_queued(self) -> None:
+        with self._lock:
+            self._dispatch_stop = True
+            queued = list(self._queue)
+            self._queue.clear()
+            self._pending -= len(queued)
+            self._dispatch_cond.notify_all()
+        for work in queued:
+            work[0].cancel()
+
     def _shutdown(self, wait: bool) -> None:
         with self._lock:
             already_closed = self._closed
@@ -245,14 +385,15 @@ class _PipeWorker:
         if wait:
             self._finish_shutdown()
         else:
-            self._dispatcher.shutdown(wait=False, cancel_futures=True)
+            self._cancel_queued()
             with self._lock:
                 self._process.kill()
             threading.Thread(target=self._finish_shutdown, daemon=True).start()
 
     def _finish_shutdown(self) -> None:
         try:
-            self._dispatcher.shutdown(wait=True)
+            self._join_dispatcher()
+            self._stop_deadline_loop()
             self._connection.close()
             with self._lock:
                 while self._process.exitcode is None:
@@ -297,14 +438,17 @@ class _DirectIPCGroup:
                 tool_id, kwargs, execution_id, timeout, queue_timeout, execution_timeout
             )
         with self._lock:
-            if len(self._workers) < self._max_workers:
-                self._workers.append(_PipeWorker(self._serialized))
-            worker = self._workers[self._next % len(self._workers)]
-            self._next += 1
+            workers = self._workers
+            if len(workers) < self._max_workers:
+                workers.append(_PipeWorker(self._serialized))
+            next_index = self._next
+            worker = workers[next_index % len(workers)]
+            next_index += 1
+            self._next = 0 if next_index >= len(workers) else next_index
             if worker._broken.is_set() or not worker._process.is_alive():
                 worker._shutdown(wait=False)
                 replacement = _PipeWorker(self._serialized)
-                self._workers[self._workers.index(worker)] = replacement
+                workers[workers.index(worker)] = replacement
                 worker = replacement
             future = worker._submit(
                 tool_id,
@@ -319,7 +463,7 @@ class _DirectIPCGroup:
             timer.daemon = True
             future.add_done_callback(lambda _: timer.cancel())
             timer.start()
-        return _DirectHandle(future, execution_id or uuid.uuid4().hex, timeout, worker)
+        return _DirectHandle(future, execution_id, timeout, worker)
 
     def _detach_running(self, worker: _PipeWorker, future: Future) -> None:
         # Only explicitly independent calls qualify. Never move queued calls.
@@ -364,7 +508,7 @@ class _DirectIPCGroup:
                 raise
 
         self._retire_on_completion(worker, future)
-        return _DirectHandle(future, execution_id or uuid.uuid4().hex, timeout, worker)
+        return _DirectHandle(future, execution_id, timeout, worker)
 
     def _retire_on_completion(self, worker: _PipeWorker, future: Future) -> None:
         def retire(_future: Future) -> None:

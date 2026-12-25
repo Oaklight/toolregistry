@@ -215,3 +215,27 @@ def test_resident_async_loop_affinity():
             assert engine._submit_registered("async", "check", {}).result(10)
     finally:
         engine.shutdown(wait=True)
+
+
+def test_supervisor_deadline_reuse_and_late_progress():
+    import time
+
+    def early(_ctx):
+        _ctx.report_result("early")
+        time.sleep(0.2)
+        return "final"
+
+    engine = ExecutionEngine()
+    try:
+        engine._register_worker_group("g", {"echo": lambda: 42, "early": early})
+        for _ in range(80):
+            handle = engine._submit_registered("g", "echo", {}, execution_timeout=30)
+            assert handle.result(10) == 42
+        handle = engine._submit_registered("g", "early", {})
+        time.sleep(0.05)
+        events = []
+        handle.on_progress(events.append)
+        assert handle.result(10) == "final"
+        assert [event.detail for event in events] == ["early"]
+    finally:
+        engine.shutdown(wait=True)
