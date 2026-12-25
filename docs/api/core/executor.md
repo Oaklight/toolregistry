@@ -60,7 +60,7 @@ backend.shutdown()
 - 跨进程的真正并行执行
 - 使用 cloudpickle 序列化传输函数
 - 自动将异步函数包装为同步
-- 通过 `future.cancel()` 硬取消（不支持协作式取消）
+- 支持执行截止时间和 worker 故障恢复；调用方持有的上下文不会跨进程共享
 - 结果需要从 worker pickle 回父进程；无法 pickle 的结果会抛出 `UnpicklableResultError`（从 `toolregistry.executor` 导出），说明进程边界的约束，而不是裸露的 `pickle` 错误
 
 ## ExecutionContext
@@ -98,6 +98,7 @@ process 后端无法跨进程共享上下文，因此会忽略 `context=`，并�
 | `cancelled` | 属性：如果已请求取消则为 `True` |
 | `check_cancelled()` | 如果已取消则抛出 `CancelledError` |
 | `report_progress(fraction, message, detail)` | 发出进度更新 |
+| `report_result(detail)` | 发出部分结果，但不完成执行 |
 
 ## ExecutionHandle
 
@@ -105,7 +106,8 @@ process 后端无法跨进程共享上下文，因此会忽略 `context=`，并�
 
 | 方法 | 描述 |
 |------|------|
-| `result(timeout)` | 阻塞直到获取结果或超时 |
+| `result(timeout)` | 阻塞直到获取结果或超时；超时不会取消执行 |
+| `result_async(timeout)` | 异步等待结果，不阻塞 event loop |
 | `cancel()` | 请求取消 |
 | `status()` | 返回 `HandleStatus`（PENDING、RUNNING、COMPLETED、FAILED、CANCELLED） |
 | `on_progress(callback)` | 注册进度监听器 |
@@ -125,6 +127,14 @@ class MyBackend:
     def shutdown(self, wait=True) -> None:
         ...
 ```
+
+## ExecutionEngine 与渐进观察
+
+`toolregistry.api.ExecutionEngine` 可拥有供多个注册表共享的池。创建方负责关闭；借用方不会关闭这些池。`toolregistry.api` 和 `toolregistry.contracts.*` 提供稳定的重导出门面，现有导入路径不变。
+
+符合条件的原生协程使用持久运行时。可选驻留 worker 组保留固定注册快照和连接亲和性，并提供有界准入、截止时间、取消和故障 worker 恢复。驻留状态不会隐式迁移，结果不明的 worker 失败不会重放。
+
+`ExecutionContext.report_result()` 与进度更新一样发出部分结果。观察器是同步的，应保持简短；在支持的后端上，`on_progress()` 返回取消订阅函数。后期观察最多保留 64 条事件，不是持久或无损日志。
 
 ## 与 ToolRegistry 集成
 

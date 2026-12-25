@@ -7,7 +7,7 @@
 
 ## 概览
 
-ToolRegistry 提供**三种执行后端**和**同步/异步**两套入口。调用接口（同步/异步）与执行后端（inline/thread/process）正交——你根据自己的上下文选择接口，每个工具自动解析到其自然后端。
+ToolRegistry 提供 **inline、thread、process、持久原生协程和可选驻留执行**，并提供**同步/异步**两套入口。调用接口与执行机制相互独立——你根据自己的上下文选择接口，每个工具自动解析路由。
 
 ### 后端
 
@@ -16,15 +16,17 @@ ToolRegistry 提供**三种执行后端**和**同步/异步**两套入口。调�
 | **Inline** | `InlineBackend` | 无 | ✅ 异步路径（`wait_for`） | MCP、OpenAPI、已在外部隔离的工具 |
 | **Thread** | `ThreadBackend` | 线程 | ✅ `Future.result(t)` | 同步调用方、超时强制执行、共享内存任务 |
 | **Process** | `ProcessPoolBackend` | 进程 | ✅ `Future.result(t)` | CPU 隔离、故障隔离（cloudpickle） |
+| **原生异步** | 持久运行时 | 共享 event loop | ✅ 有界等待 | 无 inline/process 亲和性的原生协程 |
+| **驻留** | 可选 worker 组 | 驻留进程 | ✅ 队列/执行截止时间 | 固定工具快照、直接 IPC、worker 亲和性 |
 
 ### 入口
 
 | 入口 | 返回类型 | 后端默认 |
 |------|---------|---------|
 | `invoke(name, kwargs)` | `ToolCallResult \| ErrorResult` | Inline 工具 → thread；其他 → inline |
-| `ainvoke(name, kwargs)` | `ToolCallResult \| ErrorResult` | Inline 工具 → inline（原生 `await`） |
+| `ainvoke(name, kwargs)` | `ToolCallResult \| ErrorResult` | Inline 工具 → 调用方 loop；符合条件的原生异步工具 → 持久运行时 |
 | `execute_tool_calls(tcs)` | `ResultList` | 按工具：`natural_backend` → registry 默认（`process`） |
-| `aexecute_tool_calls(tcs)` | `ResultList` | 按工具：inline 工具在调用方 loop 上重叠 |
+| `aexecute_tool_calls(tcs)` | `ResultList` | 按工具：inline 工具使用调用方 loop；符合条件的原生异步工具使用持久运行时 |
 
 四个入口均返回结构化的 `Result` 类型，对访问控制失败（缺失、禁用、拒绝）**不抛异常**，而是返回 `ErrorResult`。
 
@@ -56,7 +58,7 @@ registry.register(tool)
 
 ### `ainvoke`
 
-`invoke()` 的异步版本。对于 inline 解析的工具（MCP、OpenAPI、async 原生函数），协程直接在调用方的 event loop 上 await——无线程跳转、无 `asyncio.run()`：
+`invoke()` 的异步版本。对于 inline 解析的工具（MCP、OpenAPI），协程直接在调用方的 event loop 上 await——无线程跳转、无 `asyncio.run()`。除非需要 inline 或 process 亲和性，符合条件的原生异步函数使用持久运行时：
 
 ```python
 result = await registry.ainvoke("mcp_tool", {"query": "hello"})
@@ -65,7 +67,7 @@ assert isinstance(result, ToolCallResult)
 
 ### `aexecute_tool_calls`
 
-通过 `asyncio.gather` 实现的异步批量执行。Inline 工具在调用方 loop 上重叠执行；池后端工具提交后 `await handle.result_async()`：
+通过 `asyncio.gather` 实现的异步批量执行。Inline 工具在调用方 loop 上重叠执行，符合条件的原生异步工具使用持久运行时，池后端工具提交后 `await handle.result_async()`：
 
 ```python
 results = await registry.aexecute_tool_calls(tool_calls)
@@ -124,7 +126,7 @@ def long_task(data: list, _ctx: ExecutionContext) -> str:
 **限制：**
 
 - 进程间通信开销更高
-- 不支持协作式取消
+- 调用方持有的执行上下文不会跨进程共享；请使用执行截止时间和 worker 故障恢复
 - 函数和参数必须可 pickle
 - 工具结果同样必须可 pickle——结果需要从 worker pickle 回父进程。无法 pickle 的结果（生成器、lambda、活动连接）会以 `UnpicklableResultError` 呈现，明确指出进程后端；父进程的 JSON 编码器不会看到该值。线程后端跳过了 pickle 步骤，但结果仍需可编码，因此切换后端只对「难以 pickle 但可以编码」的值有帮助。
 - MCP/OpenAPI 工具**不能**使用此后端（活连接不可 pickle）
