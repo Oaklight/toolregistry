@@ -48,3 +48,24 @@ async def test_native_async_wait_and_cancel():
         assert h.status() == HandleStatus.CANCELLED
     finally:
         engine.shutdown(wait=True)
+
+
+def test_native_async_admission_and_recreation():
+    from toolregistry.executor._async_backend import _AsyncBackend, _AsyncQueueFull
+
+    backend = _AsyncBackend(capacity=1)
+
+    async def task():
+        await asyncio.sleep(0.2)
+        return 42
+
+    try:
+        first = backend.submit(task, {})
+        with pytest.raises(_AsyncQueueFull):
+            backend.submit(task, {})
+        assert first.result(5) == 42
+        assert backend.submit(task, {}).result(5) == 42
+        backend.shutdown()
+        assert backend.submit(task, {}).result(5) == 42
+    finally:
+        backend.shutdown()

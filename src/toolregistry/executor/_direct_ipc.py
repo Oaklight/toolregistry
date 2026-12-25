@@ -13,7 +13,7 @@ from multiprocessing.connection import Connection
 from typing import Any
 
 from ._process_backend import ProcessExecutionHandle, UnpicklableResultError
-from ._resident_worker import _initialize_tools, _invoke_resident
+from ._resident_worker import _close_resident_loop, _initialize_tools, _invoke_resident
 
 
 class _WorkerLost(BrokenProcessPool):
@@ -59,7 +59,10 @@ def _serve(connection: Connection, serialized: bytes) -> None:
                 payload = pickle.dumps((False, UnpicklableResultError(str(exc))))
             connection.send_bytes(payload)
     finally:
-        connection.close()
+        try:
+            _close_resident_loop()
+        finally:
+            connection.close()
 
 
 class _PipeWorker:
