@@ -85,9 +85,12 @@ class ThreadExecutionHandle(ExecutionHandle):
         except (asyncio.TimeoutError, FuturesTimeoutError) as e:
             raise TimeoutError(str(e)) from e
 
-    def on_progress(self, callback: Callable[[ProgressReport], None]) -> None:
+    def on_progress(
+        self, callback: Callable[[ProgressReport], None]
+    ) -> Callable[[], None] | None:
         if self._ctx is not None:
-            self._ctx._add_progress_listener(callback)
+            return self._ctx._add_progress_listener(callback)
+        return None
 
 
 class ThreadBackend:

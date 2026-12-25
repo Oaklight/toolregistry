@@ -57,7 +57,7 @@ def test_resident_progress_before_completion():
         time.sleep(0.5)
         return "final"
 
-    backend = _DirectResidentWorkerBackend({"emit": emit})
+    backend = _DirectResidentWorkerBackend({"emit": emit}, max_detached_workers=1)
     try:
         handle = backend._submit_registered("emit", {})
         received = threading.Event()
@@ -101,5 +101,52 @@ def test_process_progress_before_completion():
         assert handle.status().value == "running"
         assert handle.result(10) == "final"
         assert events == ["partial"]
+    finally:
+        backend.shutdown()
+
+
+def test_unsubscribe():
+    ctx = ExecutionContext()
+    events = []
+    unsubscribe = ctx._add_progress_listener(events.append)
+    ctx.report_result(1)
+    unsubscribe()
+    unsubscribe()
+    ctx.report_result(2)
+    assert [event.detail for event in events] == [1]
+
+
+@pytest.mark.parametrize("resident", [False, True])
+def test_slow_consumer_terminal_order(resident):
+    import time
+    from toolregistry.executor._process_backend import ProcessPoolBackend
+    from toolregistry.executor._resident_worker import _DirectResidentWorkerBackend
+
+    def emit(_ctx):
+        time.sleep(0.2)
+        for i in range(200):
+            _ctx.report_result(i)
+        return "done"
+
+    backend = (
+        _DirectResidentWorkerBackend({"emit": emit}, max_detached_workers=1)
+        if resident
+        else ProcessPoolBackend(max_workers=1)
+    )
+    try:
+        handle = (
+            backend._submit_registered("emit", {}, detached=True)
+            if resident
+            else backend.submit(emit, {})
+        )
+        events = []
+
+        def observe(event):
+            time.sleep(0.001)
+            events.append(event.detail)
+
+        handle.on_progress(observe)
+        assert handle.result(15) == "done"
+        assert events == list(range(200))
     finally:
         backend.shutdown()

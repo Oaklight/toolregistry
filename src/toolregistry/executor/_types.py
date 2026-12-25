@@ -97,12 +97,21 @@ class ExecutionContext:
         """Signal cancellation (called by backend/handle)."""
         self._cancel_event.set()
 
-    def _add_progress_listener(self, cb: Callable[[ProgressReport], None]) -> None:
+    def _add_progress_listener(
+        self, cb: Callable[[ProgressReport], None]
+    ) -> Callable[[], None]:
         """Register a progress callback (called by handle)."""
         with self._progress_lock:
             self._progress_callbacks.append(cb)
             for report in tuple(self._recent_progress):
                 self._notify(cb, report)
+
+        def unsubscribe() -> None:
+            with self._progress_lock:
+                if cb in self._progress_callbacks:
+                    self._progress_callbacks.remove(cb)
+
+        return unsubscribe
 
 
 class CancelledError(Exception):

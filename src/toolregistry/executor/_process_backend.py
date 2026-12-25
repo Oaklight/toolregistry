@@ -252,6 +252,7 @@ class ProcessExecutionHandle(ExecutionHandle):
         timeout: float | None,
     ) -> None:
         self._future = future
+        self._worker_future = future
         self._exec_id = exec_id
         self._timeout = timeout
         self._progress: ExecutionContext | None = None
@@ -261,12 +262,14 @@ class ProcessExecutionHandle(ExecutionHandle):
         return self._exec_id
 
     def cancel(self) -> bool:
-        return self._future.cancel()
+        return self._worker_future.cancel()
 
     def status(self) -> HandleStatus:
-        if self._future.cancelled():
+        if self._worker_future.cancelled():
             return HandleStatus.CANCELLED
-        if self._future.running():
+        if self._worker_future.running() or (
+            self._worker_future.done() and not self._future.done()
+        ):
             return HandleStatus.RUNNING
         if self._future.done():
             exc = self._future.exception(timeout=0)
@@ -303,9 +306,12 @@ class ProcessExecutionHandle(ExecutionHandle):
                 raise translated from e
             raise
 
-    def on_progress(self, callback: Callable[[ProgressReport], None]) -> None:
+    def on_progress(
+        self, callback: Callable[[ProgressReport], None]
+    ) -> Callable[[], None] | None:
         if self._progress is not None:
-            self._progress._add_progress_listener(callback)
+            return self._progress._add_progress_listener(callback)
+        return None
 
 
 class ProcessPoolBackend:
@@ -454,19 +460,27 @@ class ProcessPoolBackend:
             sender.close()
             raise
         handle._progress = progress
+        worker_future = handle._future
+        drained = Future()
+        handle._future = drained
+        drained.set_running_or_notify_cancel()
 
         def drain():
             try:
                 while True:
                     if receiver.poll(0.05):
                         progress._emit(receiver.recv())
-                    elif handle._future.done():
+                    elif worker_future.done():
                         break
             except (EOFError, OSError):
                 pass
             finally:
                 receiver.close()
                 sender.close()
+            try:
+                drained.set_result(worker_future.result())
+            except BaseException as exc:
+                drained.set_exception(exc)
 
         threading.Thread(
             target=drain, daemon=True, name="toolregistry-progress"
