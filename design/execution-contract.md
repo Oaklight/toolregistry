@@ -22,16 +22,36 @@ No independent virtual environment provisioning or security sandbox is implied.
 
 ## Acceptance and measurement
 
-Run tests and benchmarks on lambda10. The release-master editable installation
-passed 355 Core tests (3 fork-specific skips) and 112 Server tests. Additional
-fault injection tests cover progress before process death, recovery and no replay.
-Server tests cover actual HTTP disconnect and queue overflow.
+Final release-master validation ran on lambda10 only. Core `e63d325` passed
+2606 tests with 16 skipped. Server PR #316 (`43328fa`, squash-merged as
+`ac68672`) passed 2380 tests with 57 skipped against that Core master; its
+Core-master canary passed 278 tests with 4 skipped. The targeted real SSE
+disconnect, overflow, progress, async and cancellation scenario passed five
+consecutive runs (35/35). Logs are preserved under
+`/tmp/tr-pr316-acceptance-e63d325-43328fa` on lambda10.
 
-Run the reproducible resident microbenchmark:
-`python scripts/dev/bench_execution.py`. It warms up 30 calls, measures 300
-sequential round trips per payload, then measures 300 calls with 0/16/64 events.
-A lambda10 run measured P50 276/323/8552 us for 1 B/4 KiB/1 MiB, and
-2860/1143/593 calls/s respectively for 0/16/64 events. These are single-run
-measurements; earlier measurements used different snapshots and conditions.
-The apparent regression warrants controlled A/B measurement before claiming
-a performance improvement. Downstream integrations are not release gates.
+Controlled same-host A/B microbenchmarks used alternating baseline/candidate
+order, fresh processes and the scripts under `scripts/dev/`:
+
+- Final-tree comparison, baseline `0acbbf7` (immediately before #542) and
+  candidate `e63d325`, lambda10 Python 3.10.12, 3 alternating rounds:
+  `bench_resident_ipc.py` measured 1 MiB echo/send/receive P50 speedups of
+  1.917x/1.522x/1.556x; 64 KiB and 64 B echo were 1.098x/1.023x. All result
+  digests matched. `bench_direct_ipc.py` measured 1.047x/1.072x/1.047x median
+  throughput for echo/timed echo/echo with ID; all lifecycle checks passed.
+  `bench_progress.py` measured 0.97x-1.06x P50 latency ratios across context,
+  observation, inline and resident scenarios; all 19 checks passed on both
+  trees. Raw reports are under `/tmp/tr-core-0.23.0-bench` on lambda10.
+- Earlier isolated optimization comparisons (#541-#543, baseline `04d43b5`)
+  measured resident dispatch throughput gains up to 2.394x for timed echo,
+  context allocation P50 latency reduction up to 20.57x, and 1 MiB resident IPC
+  round-trip gains up to 2.83x. These explain the individual changes but are
+  not cumulative final-tree measurements.
+- The framed transport retains at most 8 MiB per send/receive buffer and
+  releases larger temporary buffers. `test_ipc_channel_releases_large_buffers`
+  and a 9 MiB lambda10 smoke check verify the bound; this is a buffer-retention
+  check, not a claim about total process RSS.
+
+These are snapshot-specific microbenchmarks, not end-to-end production claims
+or a single cumulative benchmark of the final tree. Downstream integrations
+are not release gates.
