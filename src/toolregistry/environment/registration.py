@@ -13,6 +13,8 @@ import os
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from ..executor._environment_context import attach_environment_context
+from ..executor._types import CancelledError, ExecutionContext
 from ..tools.metadata import ToolMetadata
 from ..tools.names import normalize_tool_name
 from ..tools.parameter_models import (
@@ -45,8 +47,26 @@ class EnvironmentRegistrationError(ValueError):
         self.path = tuple(str(part) for part in path)
 
 
+def _split_host_context(
+    kwargs: dict[str, Any],
+) -> tuple[dict[str, Any], ExecutionContext | None]:
+    """Remove a host ``_ctx`` argument; it never crosses to the target worker."""
+    if "_ctx" not in kwargs:
+        return kwargs, None
+    context = kwargs.get("_ctx")
+    clean = {k: v for k, v in kwargs.items() if k != "_ctx"}
+    if isinstance(context, ExecutionContext):
+        return clean, context
+    return clean, None
+
+
 class _EnvironmentToolCallable(BaseToolWrapper):
-    """Tool callable that submits through the engine environment boundary."""
+    """Tool callable that submits through the engine environment boundary.
+
+    Accepts a host-side ``_ctx`` keyword (excluded from the published schema
+    and positional parameter list); the context is bridged to the host-side
+    environment handle and is never sent to the target interpreter.
+    """
 
     def __init__(
         self,
@@ -61,21 +81,32 @@ class _EnvironmentToolCallable(BaseToolWrapper):
         self.environment_target = target
         self.environment_engine = engine
         self.environment_submission = submission
+        self._accepts_ctx = True
 
     def call_sync(self, *args: Any, **kwargs: Any) -> Any:
         """Submit the call synchronously and wait for its result."""
         kwargs = self._process_args(*args, **kwargs)
+        kwargs, context = _split_host_context(kwargs)
+        if context is not None and context.cancelled:
+            raise CancelledError("Execution was cancelled")
         handle = self.environment_engine._submit_environment(
             self.environment_target, kwargs
         )
+        if context is not None:
+            handle = attach_environment_context(handle, context)
         return handle.result()
 
     async def call_async(self, *args: Any, **kwargs: Any) -> Any:
         """Submit the call and await its result without blocking the loop."""
         kwargs = self._process_args(*args, **kwargs)
+        kwargs, context = _split_host_context(kwargs)
+        if context is not None and context.cancelled:
+            raise CancelledError("Execution was cancelled")
         handle = self.environment_engine._submit_environment(
             self.environment_target, kwargs
         )
+        if context is not None:
+            handle = attach_environment_context(handle, context)
         return await handle.result_async()
 
 
@@ -89,7 +120,15 @@ def _create_target(**fields: Any) -> Any:
 def _normalize_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
     normalized = _normalize_union_keywords(copy.deepcopy(parameters))
     _simplify_nullable_schemas(normalized)
-    return Tool._normalize_parameters(normalized)
+    normalized = Tool._normalize_parameters(normalized)
+    # The host-side ``_ctx`` bridge parameter is never part of the schema.
+    properties = normalized.get("properties")
+    if isinstance(properties, dict):
+        properties.pop("_ctx", None)
+    required = normalized.get("required")
+    if isinstance(required, list):
+        normalized["required"] = [name for name in required if name != "_ctx"]
+    return normalized
 
 
 def _require_binding_string(value: Any, field: str) -> str:
@@ -215,6 +254,7 @@ def _build_tool(
         "module": target.module,
         "qualname": target.qualname,
         "tool_id": target.tool_id,
+        "schema": copy.deepcopy(schema),
         "diagnostics": [d.to_dict() for d in descriptor.diagnostics],
     }
     if descriptor.output_schema is not None:

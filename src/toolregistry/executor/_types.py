@@ -65,6 +65,7 @@ class ExecutionContext:
 
     __slots__ = (
         "_cancel_event_obj",
+        "_cancel_listeners",
         "_cancel_requested",
         "_progress",
         "__weakref__",
@@ -73,6 +74,7 @@ class ExecutionContext:
     def __init__(self) -> None:
         self._cancel_requested = False
         self._cancel_event_obj: threading.Event | None = None
+        self._cancel_listeners: list[Callable[[], None]] | None = None
         self._progress: _ProgressState | None = None
 
     @property
@@ -159,7 +161,50 @@ class ExecutionContext:
         finally:
             lock.release()
 
+    def cancel(self) -> None:
+        """Request cooperative cancellation.
+
+        Safe to call from any thread and idempotent.  Cancellation is the
+        same signal backends deliver: cooperative tools observe
+        :attr:`cancelled`, :meth:`check_cancelled` or the cancellation event.
+        Environment-bound handles receive an environment ``cancel`` request.
+        """
+        self._request_cancel()
+
     # -- Internal API used by backends --
+
+    def _notify_cancel_listeners(self, listeners: list[Callable[[], None]]) -> None:
+        for cb in listeners:
+            try:
+                cb()
+            except Exception:
+                _LOGGER.exception("Execution cancel listener failed")
+
+    def _add_cancel_listener(self, cb: Callable[[], None]) -> Callable[[], None]:
+        """Register a callback fired once when cancellation is requested.
+
+        If cancellation has already been requested the callback runs
+        immediately.  Returns an idempotent unsubscribe function.
+        """
+        with _INIT_LOCK:
+            if self.cancelled:
+                fire_now = True
+            else:
+                fire_now = False
+                if self._cancel_listeners is None:
+                    self._cancel_listeners = []
+                self._cancel_listeners.append(cb)
+        if fire_now:
+            self._notify_cancel_listeners([cb])
+            return lambda: None
+
+        def unsubscribe() -> None:
+            with _INIT_LOCK:
+                listeners = self._cancel_listeners
+                if listeners is not None and cb in listeners:
+                    listeners.remove(cb)
+
+        return unsubscribe
 
     def _request_cancel(self) -> None:
         """Signal cancellation (called by backend/handle)."""
@@ -167,6 +212,11 @@ class ExecutionContext:
         event = self._cancel_event_obj
         if event is not None:
             event.set()
+        with _INIT_LOCK:
+            listeners = self._cancel_listeners
+            self._cancel_listeners = None
+        if listeners:
+            self._notify_cancel_listeners(listeners)
 
     def _add_progress_listener(
         self, cb: Callable[[ProgressReport], None]

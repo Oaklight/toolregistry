@@ -16,6 +16,10 @@ from ..executor._execution_scope import (
     current_scope,
     scoped_submit_fn,
 )
+from ..executor._environment_context import (
+    attach_environment_context,
+    cancelled_environment_handle,
+)
 from ..executor._helpers import make_submit_fn, should_inject_context
 from ..executor._types import ExecutionContext
 from ..llm.content_blocks import is_content_block_list
@@ -114,6 +118,43 @@ def _prepare_nested_call(
         call_scope.register_context(call_context)
         clean_kwargs = {**clean_kwargs, "_ctx": call_context}
     return scoped_submit_fn(submit_fn, call_scope), clean_kwargs, call_context
+
+
+def _with_environment_context(
+    submit_fn: Callable[..., Any],
+    context: ExecutionContext | None,
+) -> Callable[..., Any]:
+    """Bridge a caller context to an environment submission in the host only.
+
+    The ExecutionContext never enters the environment argument payload; the
+    returned environment handle forwards progress and cancellation.  Embedded
+    submissions are returned unchanged.  Inside an active PTC scope the scope
+    already owns cancellation/deadline propagation, so no duplicate bridge is
+    installed.
+    """
+    if context is None:
+        return submit_fn
+    submission = getattr(submit_fn, "_environment_submission", None)
+    if submission is None or current_scope() is not None:
+        return submit_fn
+
+    def bound_environment(kwargs: dict[str, Any], **options: Any) -> Any:
+        clean = kwargs
+        if "_ctx" in kwargs:
+            clean = {k: v for k, v in kwargs.items() if k != "_ctx"}
+        if context.cancelled:
+            return cancelled_environment_handle(options.get("execution_id"))
+        handle = submission(clean, **options)
+        return attach_environment_context(handle, context)
+
+    def proxy(_ctx: ExecutionContext | None = None, **kwargs: Any) -> Any:
+        return submit_fn(_ctx=_ctx, **kwargs)
+
+    marker = getattr(submit_fn, "_accepts_ctx", None)
+    if marker is not None:
+        setattr(proxy, "_accepts_ctx", bool(marker))
+    setattr(proxy, "_environment_submission", bound_environment)
+    return proxy
 
 
 def _with_context(
@@ -644,6 +685,7 @@ class ExecutionMixin:
         clean_kwargs = _with_context(
             submit_fn, clean_kwargs, backend, self._process_backend, context
         )
+        submit_fn = _with_environment_context(submit_fn, context)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
         from ..executor.execution_log import warning_collector
@@ -815,6 +857,7 @@ class ExecutionMixin:
         clean_kwargs = _with_context(
             submit_fn, clean_kwargs, backend, self._process_backend, context
         )
+        submit_fn = _with_environment_context(submit_fn, context)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
         from ..executor.execution_log import warning_collector

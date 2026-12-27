@@ -229,6 +229,11 @@ class ExecutionEngine:
                 "Environment target interpreter does not match the "
                 "registered generation snapshot"
             )
+        # A per-call timeout is also a worker-owned execution deadline unless
+        # the caller supplied a separate execution_timeout (for example a PTC
+        # scope remaining deadline).
+        if execution_timeout is None and timeout is not None:
+            execution_timeout = timeout
         return group._submit(
             module=target.module,
             qualname=target.qualname,
