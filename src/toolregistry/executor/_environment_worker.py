@@ -55,6 +55,8 @@ _MAX_ERROR_MESSAGE = 65536
 _MAX_PENDING = 256
 _FINALIZED_ID_LIMIT = 1024
 _TAIL_LIMIT = 65536
+DEFAULT_MAX_ENVIRONMENT_WORKERS = 16
+_BUDGET_POLL_INTERVAL = 0.05
 
 
 class EnvironmentError(RuntimeError):
@@ -1207,6 +1209,7 @@ class _EnvironmentCallState:
         source_id: str | None,
         queue_timeout: float | None,
         execution_timeout: float | None,
+        submitted: float | None = None,
     ) -> None:
         self.request_id = request_id
         self.execution_id = execution_id
@@ -1217,7 +1220,7 @@ class _EnvironmentCallState:
         self.source_id = source_id
         self.queue_timeout = queue_timeout
         self.execution_timeout = execution_timeout
-        self.submitted = time.monotonic()
+        self.submitted = submitted if submitted is not None else time.monotonic()
         self.future = _ProgressFuture()
         self.dispatched = False
         self.finalized = False
@@ -1427,6 +1430,7 @@ class EnvironmentWorker:
         self._hello: dict[str, Any] | None = None
         self._capabilities: frozenset[str] = frozenset()
         self._started = False
+        self._idle_since: float | None = time.monotonic()
         self._closed = False
         self._closed_lifecycle = False
         self._broken = False
@@ -1488,6 +1492,42 @@ class EnvironmentWorker:
             if self._process is None:
                 return True
             return self._process.poll() is None
+
+    def has_active_work(self) -> bool:
+        """Return whether this worker has queued, active or discovery work."""
+        with self._state_lock:
+            return (
+                self._active is not None
+                or bool(self._pending)
+                or bool(self._discover_pending)
+            )
+
+    def is_idle(self) -> bool:
+        """Return whether this worker is usable and has no leased work."""
+        with self._state_lock:
+            if self._closed or self._broken:
+                return False
+            return (
+                self._active is None
+                and not self._pending
+                and not self._discover_pending
+            )
+
+    @property
+    def idle_since(self) -> float | None:
+        """Monotonic time when the worker last became idle (``None`` if busy)."""
+        with self._state_lock:
+            return self._idle_since
+
+    def _mark_busy_locked(self) -> None:
+        self._idle_since = None
+
+    def _refresh_idle_locked(self) -> None:
+        if self._active is None and not self._pending and not self._discover_pending:
+            if self._idle_since is None:
+                self._idle_since = time.monotonic()
+        else:
+            self._idle_since = None
 
     def _is_only_active(self, state: _EnvironmentCallState) -> bool:
         with self._state_lock:
@@ -1612,6 +1652,8 @@ class EnvironmentWorker:
             self._stdout_thread = stdout_thread
             self._stderr_thread = stderr_thread
             self._started = True
+            if self._idle_since is None and not self._pending:
+                self._idle_since = time.monotonic()
         reader = threading.Thread(
             target=self._reader_loop, daemon=True, name="tr-env-reader"
         )
@@ -1795,6 +1837,7 @@ class EnvironmentWorker:
                 request_id = uuid.uuid4().hex
             future: Future = Future()
             self._discover_pending[request_id] = future
+            self._mark_busy_locked()
         try:
             self._send_message(
                 {
@@ -1845,6 +1888,7 @@ class EnvironmentWorker:
         timeout: float | None = None,
         queue_timeout: float | None = None,
         execution_timeout: float | None = None,
+        _submitted_at: float | None = None,
     ) -> EnvironmentExecutionHandle:
         """Submit one call; returns a host-side ExecutionHandle."""
         normalized = _validate_call_fields(
@@ -1864,6 +1908,7 @@ class EnvironmentWorker:
             source_id=source_id,
             queue_timeout=queue_timeout,
             execution_timeout=execution_timeout,
+            submitted=_submitted_at,
         )
         self._enqueue_state(state)
         return EnvironmentExecutionHandle(
@@ -1885,6 +1930,7 @@ class EnvironmentWorker:
                 raise EnvironmentQueueFull("Environment worker queue is full")
             self._pending[request_id] = state
             self._queue.append(state)
+            self._mark_busy_locked()
             if self._dispatch_thread is None:
                 thread = threading.Thread(
                     target=self._dispatch_loop,
@@ -1934,6 +1980,7 @@ class EnvironmentWorker:
             self._active = None
         self._pending.pop(state.request_id, None)
         self._finalize_id_locked(state.request_id)
+        self._refresh_idle_locked()
         future = state.future
         if not future.done():
             if exception is not None:
@@ -2356,6 +2403,7 @@ class EnvironmentWorker:
             )
         self._discover_pending.pop(request_id, None)
         self._finalize_id_locked(request_id)
+        self._refresh_idle_locked()
         if not future.done():
             value, error = outcome
             if error is not None:
@@ -2645,8 +2693,236 @@ class EnvironmentWorker:
                 thread.join(timeout=1.0)
 
 
+class _WorkerSlot:
+    """One reserved worker capacity unit in an :class:`EnvironmentWorkerBudget`."""
+
+    __slots__ = ("_budget", "environment_id", "_released")
+
+    def __init__(self, budget: EnvironmentWorkerBudget, environment_id: str) -> None:
+        self._budget = budget
+        self.environment_id = environment_id
+        self._released = False
+
+    @property
+    def released(self) -> bool:
+        with self._budget._condition:
+            return self._released
+
+    def release(self) -> bool:
+        """Release this slot once; repeated calls are idempotent."""
+        return self._budget._release_slot(self)
+
+
+class EnvironmentWorkerBudget:
+    """Shared global and per-environment worker capacity accounting.
+
+    A slot is reserved before a worker is created and released when the worker
+    is closed, evicted, replaced or retired. Global and per-environment caps are
+    checked atomically under one lock. When capacity is exhausted, registered
+    groups are asked to evict idle unleased workers (preserving active calls
+    and affinity-bound state) before admission waits or rejects.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_workers: int = DEFAULT_MAX_ENVIRONMENT_WORKERS,
+        max_workers_per_environment: int | None = None,
+    ) -> None:
+        if type(max_workers) is not int or max_workers < 1:
+            raise ValueError("max_workers must be a positive integer")
+        if max_workers_per_environment is None:
+            max_workers_per_environment = max_workers
+        if (
+            type(max_workers_per_environment) is not int
+            or max_workers_per_environment < 1
+        ):
+            raise ValueError(
+                "max_workers_per_environment must be a positive integer or None"
+            )
+        self._max_workers = max_workers
+        self._max_workers_per_environment = max_workers_per_environment
+        self._condition = threading.Condition()
+        self._used_total = 0
+        self._used_by_environment: dict[str, int] = {}
+        self._groups: list[EnvironmentWorkerGroup] = []
+
+    @property
+    def max_workers(self) -> int:
+        return self._max_workers
+
+    @property
+    def max_workers_per_environment(self) -> int:
+        return self._max_workers_per_environment
+
+    @property
+    def used_workers(self) -> int:
+        with self._condition:
+            return self._used_total
+
+    def used_workers_for_environment(self, environment_id: str) -> int:
+        with self._condition:
+            return self._used_by_environment.get(environment_id, 0)
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return a point-in-time accounting snapshot for diagnostics/tests."""
+        with self._condition:
+            return {
+                "max_workers": self._max_workers,
+                "max_workers_per_environment": self._max_workers_per_environment,
+                "used_workers": self._used_total,
+                "by_environment": dict(self._used_by_environment),
+            }
+
+    def register_group(self, group: EnvironmentWorkerGroup) -> None:
+        with self._condition:
+            if not any(existing is group for existing in self._groups):
+                self._groups.append(group)
+
+    def unregister_group(self, group: EnvironmentWorkerGroup) -> None:
+        with self._condition:
+            self._groups = [g for g in self._groups if g is not group]
+
+    def try_acquire(self, environment_id: str) -> _WorkerSlot | None:
+        """Reserve capacity without evicting, waiting or blocking."""
+        with self._condition:
+            return self._reserve_locked(environment_id)
+
+    def _reserve_locked(self, environment_id: str) -> _WorkerSlot | None:
+        if self._used_total >= self._max_workers:
+            return None
+        used_env = self._used_by_environment.get(environment_id, 0)
+        if used_env >= self._max_workers_per_environment:
+            return None
+        self._used_total += 1
+        self._used_by_environment[environment_id] = used_env + 1
+        return _WorkerSlot(self, environment_id)
+
+    def _capacity_message(self, environment_id: str) -> str:
+        return (
+            "Environment worker capacity exhausted: "
+            f"global {self.used_workers}/{self._max_workers}, "
+            f"environment {environment_id!r} "
+            f"{self.used_workers_for_environment(environment_id)}/"
+            f"{self._max_workers_per_environment}"
+        )
+
+    def _eviction_order_locked(
+        self, environment_id: str, requester: EnvironmentWorkerGroup | None
+    ) -> list[EnvironmentWorkerGroup]:
+        groups = list(self._groups)
+        if requester is not None and not any(g is requester for g in groups):
+            groups.append(requester)
+        env_capped = (
+            self._used_by_environment.get(environment_id, 0)
+            >= self._max_workers_per_environment
+        )
+        ordered: list[EnvironmentWorkerGroup] = []
+        if requester is not None:
+            ordered.append(requester)
+        for group in groups:
+            if group is requester or group.environment_id != environment_id:
+                continue
+            ordered.append(group)
+        if not env_capped:
+            for group in groups:
+                if group is requester or group.environment_id == environment_id:
+                    continue
+                ordered.append(group)
+        return ordered
+
+    def _release_slot(self, slot: _WorkerSlot) -> bool:
+        with self._condition:
+            if slot._released:
+                return False
+            slot._released = True
+            if self._used_total > 0:
+                self._used_total -= 1
+            environment_id = slot.environment_id
+            remaining = self._used_by_environment.get(environment_id, 0) - 1
+            if remaining <= 0:
+                self._used_by_environment.pop(environment_id, None)
+            else:
+                self._used_by_environment[environment_id] = remaining
+            self._condition.notify_all()
+            return True
+
+    def acquire(
+        self,
+        environment_id: str,
+        *,
+        requester: EnvironmentWorkerGroup | None = None,
+        timeout: float = 0.0,
+    ) -> _WorkerSlot:
+        """Reserve one slot, evicting idle workers and optionally waiting.
+
+        ``timeout == 0`` rejects immediately with :class:`EnvironmentQueueFull`
+        after one eviction pass. A positive timeout waits up to that many
+        seconds for capacity and raises :class:`TimeoutError` when it expires.
+        """
+        if (
+            type(timeout) is bool
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout < 0
+        ):
+            raise ValueError("timeout must be a nonnegative finite number")
+        deadline = time.monotonic() + float(timeout) if timeout > 0 else None
+        while True:
+            slot = self._try_acquire_with_eviction(environment_id, requester)
+            if slot is not None:
+                return slot
+            if deadline is None:
+                raise EnvironmentQueueFull(self._capacity_message(environment_id))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    "Environment queue deadline exceeded waiting for worker capacity"
+                )
+            with self._condition:
+                slot = self._reserve_locked(environment_id)
+                if slot is not None:
+                    return slot
+                self._condition.wait(min(remaining, _BUDGET_POLL_INTERVAL))
+
+    def _try_acquire_with_eviction(
+        self,
+        environment_id: str,
+        requester: EnvironmentWorkerGroup | None,
+    ) -> _WorkerSlot | None:
+        while True:
+            with self._condition:
+                slot = self._reserve_locked(environment_id)
+                if slot is not None:
+                    return slot
+                candidates = self._eviction_order_locked(environment_id, requester)
+            if not any(group._evict_one_idle_for_budget() for group in candidates):
+                return None
+
+
+@dataclass(frozen=True)
+class _EnvironmentSubmit:
+    module: str
+    qualname: str | None
+    arguments: dict[str, Any]
+    tool_id: str | None
+    source_id: str | None
+    execution_id: str | None
+    timeout: float | None
+    queue_timeout: float | None
+    execution_timeout: float | None
+    submitted: float
+
+
 class EnvironmentWorkerGroup:
-    """Lazy worker group pinned to one environment generation."""
+    """Lazy worker group pinned to one environment generation.
+
+    The group owns a local pool (``max_workers``), bounded elastic detached
+    workers (``max_detached_workers``) and optional time-based idle eviction
+    (``idle_lease``). All worker processes are accounted against a shared
+    :class:`EnvironmentWorkerBudget`; worker processes start only when a call
+    is admitted.
+    """
 
     def __init__(
         self,
@@ -2663,10 +2939,12 @@ class EnvironmentWorkerGroup:
         cancel_grace: float = 1.0,
         shutdown_grace: float = 1.0,
         bootstrap_path: str | None = None,
+        idle_lease: float | None = None,
+        budget: EnvironmentWorkerBudget | None = None,
     ) -> None:
-        if max_workers < 1:
+        if type(max_workers) is not int or max_workers < 1:
             raise ValueError("max_workers must be positive")
-        if max_detached_workers < 0:
+        if type(max_detached_workers) is not int or max_detached_workers < 0:
             raise ValueError("max_detached_workers must be nonnegative")
         if type(environment_id) is not str or not environment_id:
             raise ValueError("environment_id must be a non-empty string")
@@ -2674,11 +2952,19 @@ class EnvironmentWorkerGroup:
             raise ValueError("generation_id must be a non-empty string")
         if type(interpreter) is not str or not os.path.isabs(interpreter):
             raise ValueError("interpreter must be an absolute path")
+        if idle_lease is not None and (
+            type(idle_lease) is bool
+            or not isinstance(idle_lease, (int, float))
+            or not math.isfinite(idle_lease)
+            or idle_lease <= 0
+        ):
+            raise ValueError("idle_lease must be a positive finite number or None")
         self.environment_id = environment_id
         self.generation_id = generation_id
         self.interpreter = interpreter
         self._max_workers = max_workers
         self._max_detached_workers = max_detached_workers
+        self._idle_lease = float(idle_lease) if idle_lease is not None else None
         self._worker_kwargs: dict[str, Any] = {
             "bootstrap_path": bootstrap_path,
             "expected_prefix": expected_prefix,
@@ -2688,12 +2974,73 @@ class EnvironmentWorkerGroup:
             "cancel_grace": cancel_grace,
             "shutdown_grace": shutdown_grace,
         }
+        if budget is None:
+            standalone_cap = max_workers + max_detached_workers
+            budget = EnvironmentWorkerBudget(
+                max_workers=standalone_cap,
+                max_workers_per_environment=standalone_cap,
+            )
+        self._budget = budget
         self._lock = threading.RLock()
+        self._cond = threading.Condition(self._lock)
         self._workers: list[EnvironmentWorker] = []
         self._detached: set[EnvironmentWorker] = set()
         self._affinities: dict[str, EnvironmentWorker] = {}
         self._lost_affinities: set[str] = set()
+        self._slots: dict[EnvironmentWorker, _WorkerSlot] = {}
         self._next = 0
+        self._creating = 0
+        self._creating_detached = 0
+        self._epoch = 0
+        self._removed = False
+        self._sweeper_epoch = 0
+        self._sweeper_thread: threading.Thread | None = None
+        self._budget_registered = False
+        self._ensure_registered_locked()
+
+    @property
+    def idle_lease(self) -> float | None:
+        """Seconds an idle, affinity-free worker stays warm (``None`` disables)."""
+        return self._idle_lease
+
+    @property
+    def budget(self) -> EnvironmentWorkerBudget:
+        """The shared worker capacity budget this group accounts against."""
+        return self._budget
+
+    @property
+    def worker_count(self) -> int:
+        with self._lock:
+            return len(self._workers)
+
+    @property
+    def detached_worker_count(self) -> int:
+        with self._lock:
+            return len(self._detached)
+
+    @property
+    def idle_worker_count(self) -> int:
+        with self._lock:
+            return sum(1 for worker in self._workers if worker.is_idle())
+
+    def _mark_removed(self) -> None:
+        with self._lock:
+            self._removed = True
+            self._epoch += 1
+            self._cond.notify_all()
+
+    def _ensure_registered_locked(self) -> None:
+        if not self._budget_registered:
+            self._budget.register_group(self)
+            self._budget_registered = True
+
+    def _check_submission_epoch_locked(self, epoch: int) -> None:
+        if self._removed:
+            raise EnvironmentWorkerLost("Environment worker group has been removed")
+        if self._epoch != epoch:
+            raise EnvironmentWorkerLost(
+                "Environment worker group shut down during submission"
+            )
 
     def _new_worker(self) -> EnvironmentWorker:
         return EnvironmentWorker(
@@ -2708,22 +3055,126 @@ class EnvironmentWorkerGroup:
                 self._affinities.pop(key)
                 self._lost_affinities.add(key)
 
-    def _choose_worker_locked(self) -> EnvironmentWorker:
-        if len(self._workers) < self._max_workers:
-            worker = self._new_worker()
-            self._workers.append(worker)
-            self._next = len(self._workers) % self._max_workers
-            return worker
-        index = self._next
+    def _bind_affinity_locked(
+        self, worker: EnvironmentWorker, affinity: str | None
+    ) -> EnvironmentWorker:
+        if affinity is not None:
+            if affinity in self._lost_affinities:
+                raise EnvironmentAffinityLost(
+                    f"affinity {affinity!r} was invalidated by worker loss"
+                )
+            self._affinities[affinity] = worker
+        return worker
+
+    def _remove_worker_from_pool_locked(self, worker: EnvironmentWorker) -> None:
+        try:
+            self._workers.remove(worker)
+        except ValueError:
+            return
+        if self._workers:
+            self._next = self._next % len(self._workers)
+        else:
+            self._next = 0
+
+    def _pick_round_robin_locked(self) -> EnvironmentWorker:
+        index = self._next % len(self._workers)
         worker = self._workers[index]
         self._next = (index + 1) % len(self._workers)
-        if not worker.is_usable():
-            self._invalidate_affinities_locked(worker)
-            replacement = self._new_worker()
-            self._workers[index] = replacement
-            worker.close(wait=False)
-            return replacement
         return worker
+
+    def _pick_usable_locked(
+        self, usable: list[EnvironmentWorker], affinity: str | None
+    ) -> EnvironmentWorker:
+        worker = usable[self._next % len(usable)]
+        self._next += 1
+        return self._bind_affinity_locked(worker, affinity)
+
+    def _plan_pool_locked(self, affinity: str | None) -> tuple[str, Any]:
+        """Decide reuse, wait or creation for the next pool submission."""
+        if len(self._workers) >= self._max_workers:
+            worker = self._pick_round_robin_locked()
+            if worker.is_usable():
+                return "use", self._bind_affinity_locked(worker, affinity)
+            self._remove_worker_from_pool_locked(worker)
+            self._invalidate_affinities_locked(worker)
+            slot = self._slots.pop(worker, None)
+            self._creating += 1
+            has_existing = any(w.is_usable() for w in self._workers)
+            retired = [(worker, slot)] if slot is not None else []
+            return "create", (retired, has_existing)
+        if self._creating > 0:
+            usable = [worker for worker in self._workers if worker.is_usable()]
+            if not usable:
+                return "wait", None
+            return "use", self._pick_usable_locked(usable, affinity)
+        has_existing = any(worker.is_usable() for worker in self._workers)
+        self._creating += 1
+        return "create", ([], has_existing)
+
+    def _release_creation_slot(self) -> None:
+        with self._lock:
+            if self._creating > 0:
+                self._creating -= 1
+            self._cond.notify_all()
+
+    def _fallback_to_existing_locked(
+        self, spec: _EnvironmentSubmit, affinity: str | None
+    ) -> EnvironmentExecutionHandle | None:
+        """Reuse an existing pool worker when growth capacity is unavailable."""
+        if self._creating > 0:
+            self._creating -= 1
+        try:
+            usable = [worker for worker in self._workers if worker.is_usable()]
+            if not usable:
+                return None
+            worker = self._pick_usable_locked(usable, affinity)
+            return self._call_worker_locked(worker, spec)
+        finally:
+            self._cond.notify_all()
+
+    def _dispose_worker(
+        self, worker: EnvironmentWorker, slot: _WorkerSlot | None
+    ) -> None:
+        try:
+            worker.close(wait=False)
+        finally:
+            if slot is not None:
+                slot.release()
+
+    def _dispose_retired(self, retired: list[tuple[Any, Any]]) -> None:
+        for worker, slot in retired:
+            self._dispose_worker(worker, slot)
+
+    def _acquire_capacity(self, deadline: float | None) -> _WorkerSlot:
+        try:
+            return self._budget.acquire(
+                self.environment_id, requester=self, timeout=0.0
+            )
+        except EnvironmentQueueFull:
+            if deadline is None:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Environment queue deadline exceeded") from None
+            return self._budget.acquire(
+                self.environment_id, requester=self, timeout=remaining
+            )
+
+    def _call_worker_locked(
+        self, worker: EnvironmentWorker, spec: _EnvironmentSubmit
+    ) -> EnvironmentExecutionHandle:
+        return worker.call(
+            spec.module,
+            spec.qualname,
+            spec.arguments,
+            tool_id=spec.tool_id,
+            source_id=spec.source_id,
+            execution_id=spec.execution_id,
+            timeout=spec.timeout,
+            queue_timeout=spec.queue_timeout,
+            execution_timeout=spec.execution_timeout,
+            _submitted_at=spec.submitted,
+        )
 
     def _submit(
         self,
@@ -2741,102 +3192,296 @@ class EnvironmentWorkerGroup:
         detach_after: float | None = None,
         affinity: str | None = None,
     ) -> EnvironmentExecutionHandle:
+        epoch = self._epoch
         if detach_after is not None and detach_after <= 0:
             raise ValueError("detach_after must be positive")
         if affinity is not None and (type(affinity) is not str or not affinity):
             raise ValueError("affinity must be a non-empty string")
         if affinity is not None and (detached or detach_after is not None):
             raise ValueError("affinity cannot be combined with detached execution")
+        normalized = _validate_call_fields(
+            module, qualname, arguments, queue_timeout, execution_timeout
+        )
+        spec = _EnvironmentSubmit(
+            module=module,
+            qualname=qualname,
+            arguments=normalized,
+            tool_id=tool_id,
+            source_id=source_id,
+            execution_id=execution_id,
+            timeout=timeout,
+            queue_timeout=queue_timeout,
+            execution_timeout=execution_timeout,
+            submitted=time.monotonic(),
+        )
         if detached:
-            return self._submit_detached(
-                module=module,
-                qualname=qualname,
-                arguments=arguments,
-                tool_id=tool_id,
-                source_id=source_id,
-                execution_id=execution_id,
-                timeout=timeout,
-                queue_timeout=queue_timeout,
-                execution_timeout=execution_timeout,
-            )
-        with self._lock:
-            worker = self._select_worker_locked(affinity)
-            handle = worker.call(
-                module,
-                qualname,
-                arguments,
-                tool_id=tool_id,
-                source_id=source_id,
-                execution_id=execution_id,
-                timeout=timeout,
-                queue_timeout=queue_timeout,
-                execution_timeout=execution_timeout,
-            )
+            return self._submit_detached(spec, epoch)
+        handle = self._submit_pool(spec, affinity, epoch)
         if detach_after is not None:
             timer = threading.Timer(
-                detach_after, self._detach_running, args=(worker, handle)
+                detach_after, self._detach_running, args=(handle._worker, handle)
             )
             timer.daemon = True
             handle._future.add_done_callback(lambda _: timer.cancel())
             timer.start()
         return handle
 
-    def _select_worker_locked(self, affinity: str | None) -> EnvironmentWorker:
-        if affinity is None:
-            return self._choose_worker_locked()
-        if affinity in self._lost_affinities:
-            raise EnvironmentAffinityLost(
-                f"affinity {affinity!r} was invalidated by worker loss"
+    def _submit_pool(
+        self,
+        spec: _EnvironmentSubmit,
+        affinity: str | None,
+        epoch: int,
+    ) -> EnvironmentExecutionHandle:
+        deadline = (
+            None if spec.queue_timeout is None else spec.submitted + spec.queue_timeout
+        )
+        while True:
+            action, payload = self._plan_pool_submit(spec, affinity, deadline, epoch)
+            if action == "handle":
+                return payload
+            if action == "retry":
+                continue
+            retired, has_existing, epoch = payload
+            handle = self._create_or_fallback(
+                spec, affinity, deadline, retired, has_existing, epoch
             )
-        worker = self._affinities.get(affinity)
-        if worker is None:
-            worker = self._choose_worker_locked()
-            self._affinities[affinity] = worker
-            return worker
-        if not worker.is_usable():
-            self._affinities.pop(affinity, None)
-            self._lost_affinities.add(affinity)
-            raise EnvironmentAffinityLost(
-                f"affinity {affinity!r} was invalidated by worker loss"
-            )
-        return worker
+            if handle is not None:
+                return handle
+
+    def _plan_pool_submit(
+        self,
+        spec: _EnvironmentSubmit,
+        affinity: str | None,
+        deadline: float | None,
+        epoch: int,
+    ) -> tuple[str, Any]:
+        with self._lock:
+            self._ensure_registered_locked()
+            self._check_submission_epoch_locked(epoch)
+            action, payload = self._plan_affinity_or_pool_locked(affinity)
+            if action == "use":
+                return "handle", self._call_worker_locked(payload, spec)
+            if action == "wait":
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise TimeoutError("Environment queue deadline exceeded")
+                self._cond.wait(remaining)
+                return "retry", None
+            retired, has_existing = payload
+            return "create", (retired, has_existing, epoch)
+
+    def _create_or_fallback(
+        self,
+        spec: _EnvironmentSubmit,
+        affinity: str | None,
+        deadline: float | None,
+        retired: list[tuple[Any, Any]],
+        has_existing: bool,
+        epoch: int,
+    ) -> EnvironmentExecutionHandle | None:
+        self._dispose_retired(retired)
+        if has_existing:
+            slot = self._budget.try_acquire(self.environment_id)
+            if slot is None:
+                with self._lock:
+                    return self._fallback_to_existing_locked(spec, affinity)
+        else:
+            try:
+                slot = self._acquire_capacity(deadline)
+            except BaseException:
+                self._release_creation_slot()
+                raise
+        return self._finish_pool_creation(slot, epoch, affinity, spec)
+
+    def _plan_affinity_or_pool_locked(self, affinity: str | None) -> tuple[str, Any]:
+        if affinity is not None:
+            if affinity in self._lost_affinities:
+                raise EnvironmentAffinityLost(
+                    f"affinity {affinity!r} was invalidated by worker loss"
+                )
+            bound = self._affinities.get(affinity)
+            if bound is not None:
+                if bound.is_usable():
+                    return "use", bound
+                self._affinities.pop(affinity, None)
+                self._lost_affinities.add(affinity)
+                raise EnvironmentAffinityLost(
+                    f"affinity {affinity!r} was invalidated by worker loss"
+                )
+        return self._plan_pool_locked(affinity)
+
+    def _finish_pool_creation(
+        self,
+        slot: _WorkerSlot,
+        epoch: int,
+        affinity: str | None,
+        spec: _EnvironmentSubmit,
+    ) -> EnvironmentExecutionHandle:
+        error: BaseException | None = None
+        with self._lock:
+            if self._creating > 0:
+                self._creating -= 1
+            if self._epoch != epoch:
+                error = EnvironmentWorkerLost(
+                    "Environment worker group shut down during submission"
+                )
+            elif affinity is not None and affinity in self._lost_affinities:
+                error = EnvironmentAffinityLost(
+                    f"affinity {affinity!r} was invalidated by worker loss"
+                )
+            else:
+                worker = self._new_worker()
+                self._workers.append(worker)
+                self._slots[worker] = slot
+                if affinity is not None:
+                    self._affinities[affinity] = worker
+                self._next = len(self._workers) % self._max_workers
+                self._ensure_sweeper_locked()
+                self._cond.notify_all()
+                return self._call_worker_locked(worker, spec)
+            self._cond.notify_all()
+        slot.release()
+        raise error
 
     def _submit_detached(
-        self,
-        *,
-        module: str,
-        qualname: str | None,
-        arguments: dict[str, Any],
-        tool_id: str | None,
-        source_id: str | None,
-        execution_id: str | None,
-        timeout: float | None,
-        queue_timeout: float | None,
-        execution_timeout: float | None,
+        self, spec: _EnvironmentSubmit, epoch: int
     ) -> EnvironmentExecutionHandle:
+        deadline = (
+            None if spec.queue_timeout is None else spec.submitted + spec.queue_timeout
+        )
         with self._lock:
-            if len(self._detached) >= self._max_detached_workers:
+            self._ensure_registered_locked()
+            self._check_submission_epoch_locked(epoch)
+            if (
+                len(self._detached) + self._creating_detached
+                >= self._max_detached_workers
+            ):
                 raise EnvironmentQueueFull("Detached worker capacity exhausted")
-            worker = self._new_worker()
-            self._detached.add(worker)
-            try:
-                handle = worker.call(
-                    module,
-                    qualname,
-                    arguments,
-                    tool_id=tool_id,
-                    source_id=source_id,
-                    execution_id=execution_id,
-                    timeout=timeout,
-                    queue_timeout=queue_timeout,
-                    execution_timeout=execution_timeout,
+            self._creating_detached += 1
+        try:
+            slot = self._acquire_capacity(deadline)
+        except BaseException:
+            with self._lock:
+                if self._creating_detached > 0:
+                    self._creating_detached -= 1
+                self._cond.notify_all()
+            raise
+        worker: EnvironmentWorker | None = None
+        handle: EnvironmentExecutionHandle | None = None
+        error: BaseException | None = None
+        with self._lock:
+            if self._creating_detached > 0:
+                self._creating_detached -= 1
+            if self._epoch != epoch:
+                error = EnvironmentWorkerLost(
+                    "Environment worker group shut down during submission"
                 )
-            except BaseException:
-                self._detached.discard(worker)
-                worker.close(wait=False)
-                raise
+            else:
+                worker = self._new_worker()
+                self._detached.add(worker)
+                self._slots[worker] = slot
+                self._cond.notify_all()
+                try:
+                    handle = self._call_worker_locked(worker, spec)
+                except BaseException as exc:
+                    self._detached.discard(worker)
+                    self._slots.pop(worker, None)
+                    error = exc
+            self._cond.notify_all()
+        if error is not None:
+            if worker is not None:
+                self._dispose_worker(worker, slot)
+            else:
+                slot.release()
+            raise error
+        assert worker is not None and handle is not None
         self._retire_on_completion(worker, handle._future)
         return handle
+
+    def _evict_one_idle_for_budget(self) -> bool:
+        """Evict one idle/broken unleased worker, preserving active/affinity."""
+        candidate: EnvironmentWorker | None = None
+        with self._lock:
+            if not self._workers:
+                return False
+            pinned = set(self._affinities.values())
+            for worker in list(self._workers):
+                if worker.has_active_work():
+                    continue
+                if worker.is_usable():
+                    if worker in pinned or not worker.is_idle():
+                        continue
+                    candidate = worker
+                    break
+                candidate = worker
+                break
+            if candidate is None:
+                return False
+            self._remove_worker_from_pool_locked(candidate)
+            slot = self._slots.pop(candidate, None)
+            if not candidate.is_usable():
+                self._invalidate_affinities_locked(candidate)
+            self._cond.notify_all()
+        self._dispose_worker(candidate, slot)
+        return True
+
+    def _collect_expired_idle_locked(
+        self, now: float
+    ) -> list[tuple[EnvironmentWorker, _WorkerSlot | None]]:
+        lease = self._idle_lease
+        if lease is None or not self._workers:
+            return []
+        pinned = set(self._affinities.values())
+        kept: list[EnvironmentWorker] = []
+        expired: list[tuple[EnvironmentWorker, _WorkerSlot | None]] = []
+        for worker in self._workers:
+            if worker in pinned or not worker.is_idle():
+                kept.append(worker)
+                continue
+            idle_since = worker.idle_since
+            if idle_since is not None and now - idle_since >= lease:
+                expired.append((worker, self._slots.pop(worker, None)))
+            else:
+                kept.append(worker)
+        if expired:
+            self._workers = kept
+            self._next = self._next % len(kept) if kept else 0
+        return expired
+
+    def _ensure_sweeper_locked(self) -> None:
+        if self._idle_lease is None:
+            return
+        thread = self._sweeper_thread
+        if thread is not None and thread.is_alive():
+            return
+        self._sweeper_epoch += 1
+        epoch = self._sweeper_epoch
+        thread = threading.Thread(
+            target=self._idle_sweeper_loop,
+            args=(epoch,),
+            daemon=True,
+            name="tr-env-idle",
+        )
+        self._sweeper_thread = thread
+        thread.start()
+
+    def _idle_sweeper_loop(self, epoch: int) -> None:
+        lease = self._idle_lease
+        if lease is None:
+            return
+        interval = max(0.005, min(lease / 2.0, 0.1))
+        while True:
+            with self._cond:
+                if self._sweeper_epoch != epoch:
+                    return
+                if not self._workers:
+                    return
+                self._cond.wait(interval)
+                if self._sweeper_epoch != epoch:
+                    return
+                expired = self._collect_expired_idle_locked(time.monotonic())
+            for worker, slot in expired:
+                self._dispose_worker(worker, slot)
 
     def _detach_running(
         self, worker: EnvironmentWorker, handle: EnvironmentExecutionHandle
@@ -2844,36 +3489,64 @@ class EnvironmentWorkerGroup:
         with self._lock:
             if (
                 worker not in self._workers
-                or len(self._detached) >= self._max_detached_workers
+                or len(self._detached) + self._creating_detached
+                >= self._max_detached_workers
                 or not worker._is_only_active(handle._state)
                 or not worker.is_usable()
             ):
                 return
             self._workers.remove(worker)
+            if self._workers:
+                self._next = self._next % len(self._workers)
+            else:
+                self._next = 0
             self._invalidate_affinities_locked(worker)
             self._detached.add(worker)
+            self._cond.notify_all()
         self._retire_on_completion(worker, handle._future)
 
     def _retire_on_completion(self, worker: EnvironmentWorker, future: Future) -> None:
         def retire(_future: Future) -> None:
             def cleanup() -> None:
-                worker.close(wait=True)
                 with self._lock:
                     self._detached.discard(worker)
+                    slot = self._slots.pop(worker, None)
+                    self._cond.notify_all()
+                if slot is None:
+                    return
+                try:
+                    worker.close(wait=True)
+                finally:
+                    slot.release()
 
-            threading.Thread(target=cleanup, daemon=True).start()
+            threading.Thread(target=cleanup, daemon=True, name="tr-env-retire").start()
 
         future.add_done_callback(retire)
 
     def shutdown(self, wait: bool = True) -> None:
         with self._lock:
+            self._epoch += 1
+            self._sweeper_epoch += 1
+            self._sweeper_thread = None
+            self._cond.notify_all()
             workers = list(self._workers)
             self._workers = []
             self._detached.update(workers)
-            detached = list(self._detached)
+            disposed: list[tuple[EnvironmentWorker, _WorkerSlot | None]] = []
+            for worker in list(self._detached):
+                disposed.append((worker, self._slots.pop(worker, None)))
+            for worker, slot in list(self._slots.items()):
+                disposed.append((worker, slot))
             self._detached.clear()
+            self._slots.clear()
             self._affinities.clear()
             self._lost_affinities.clear()
             self._next = 0
-        for worker in detached:
-            worker.close(wait)
+            self._budget.unregister_group(self)
+            self._budget_registered = False
+        for worker, slot in disposed:
+            try:
+                worker.close(wait)
+            finally:
+                if slot is not None:
+                    slot.release()

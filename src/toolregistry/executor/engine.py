@@ -10,9 +10,11 @@ from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 from ._thread_backend import ThreadBackend
 from ._resident_worker import _DirectResidentWorkerBackend
 from ._environment_worker import (
+    DEFAULT_MAX_ENVIRONMENT_WORKERS,
     DEFAULT_REQUIRED_CAPABILITIES,
     EnvironmentExecutionHandle,
     EnvironmentTarget,
+    EnvironmentWorkerBudget,
     EnvironmentWorkerGroup,
 )
 
@@ -29,6 +31,9 @@ class ExecutionEngine:
         *,
         max_threads: int | None = None,
         max_processes: int | None = None,
+        max_environment_workers: int = DEFAULT_MAX_ENVIRONMENT_WORKERS,
+        max_environment_workers_per_environment: int | None = None,
+        environment_idle_lease: float | None = None,
     ) -> None:
         self.thread_backend = ThreadBackend(max_workers=max_threads)
         self.process_backend = ProcessPoolBackend(max_workers=max_processes)
@@ -36,6 +41,16 @@ class ExecutionEngine:
         self._async_backend = _AsyncBackend()
         self._resident_groups: dict[str, _DirectResidentWorkerBackend] = {}
         self._environment_groups: dict[tuple[str, str], EnvironmentWorkerGroup] = {}
+        self._environment_budget = EnvironmentWorkerBudget(
+            max_workers=max_environment_workers,
+            max_workers_per_environment=max_environment_workers_per_environment,
+        )
+        self._environment_idle_lease = environment_idle_lease
+
+    @property
+    def environment_budget(self) -> EnvironmentWorkerBudget:
+        """Shared global and per-environment worker capacity budget."""
+        return self._environment_budget
 
     def _backend_for(self, name: str) -> ExecutionBackend:
         """Map a backend name to its backend instance."""
@@ -156,6 +171,7 @@ class ExecutionEngine:
         cancel_grace: float = 1.0,
         shutdown_grace: float = 1.0,
         bootstrap_path: str | None = None,
+        idle_lease: float | None = None,
     ) -> None:
         """Register the worker group for an immutable environment snapshot."""
         if not isinstance(target, EnvironmentTarget):
@@ -182,6 +198,10 @@ class ExecutionEngine:
             cancel_grace=cancel_grace,
             shutdown_grace=shutdown_grace,
             bootstrap_path=bootstrap_path,
+            idle_lease=(
+                idle_lease if idle_lease is not None else self._environment_idle_lease
+            ),
+            budget=self._environment_budget,
         )
 
     def _submit_environment(
@@ -247,7 +267,9 @@ class ExecutionEngine:
     ) -> None:
         """Drain and remove one environment generation group."""
         key = (environment_id, generation_id)
-        self._environment_groups.pop(key).shutdown(wait=wait)
+        group = self._environment_groups.pop(key)
+        group._mark_removed()
+        group.shutdown(wait=wait)
 
     def shutdown(self, wait: bool = False) -> None:
         """Release pools; subsequent submissions recreate them lazily."""
