@@ -140,6 +140,9 @@ class _AsyncBackend:
         execution_id: str | None = None,
         timeout: float | None = None,
     ):
+        environment = getattr(fn, "_environment_submission", None)
+        if environment is not None:
+            return environment(kwargs, execution_id=execution_id, timeout=timeout)
         ctx = None
         if should_inject_context(fn):
             supplied = kwargs.get("_ctx")

@@ -406,6 +406,9 @@ class ProcessPoolBackend:
         execution_id: str | None = None,
         timeout: float | None = None,
     ) -> ExecutionHandle:
+        environment = getattr(fn, "_environment_submission", None)
+        if environment is not None:
+            return environment(kwargs, execution_id=execution_id, timeout=timeout)
         resident = getattr(fn, "_resident_submission", None)
         if resident is not None:
             return resident(kwargs, execution_id=execution_id, timeout=timeout)
