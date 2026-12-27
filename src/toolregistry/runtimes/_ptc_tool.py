@@ -47,8 +47,17 @@ except ImportError as _exc:
 
 import keyword
 import re
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+
+from ..executor._execution_scope import (
+    ExecutionScope,
+    RecursivePtcError,
+    activate_scope,
+    current_scope,
+)
+from ..executor._types import CancelledError, ExecutionContext
 
 if TYPE_CHECKING:
     from ..tool_registry import ToolRegistry
@@ -155,12 +164,15 @@ class PtcTool:
     def _build_namespace(
         self,
         invocation_id: str,
+        *,
+        scope: ExecutionScope | None = None,
     ) -> dict[str, Callable[..., Any]]:
         """Build a callable namespace from enabled registry tools.
 
-        Each tool call goes through ``registry.invoke()`` with the
+        Each tool call goes through ``registry._invoke_raw()`` with the
         shared *invocation_id*, ensuring permissions are checked and
-        the call is logged.
+        the call is logged.  When *scope* is given, each callback activates
+        it so nested routing propagates ancestry, deadline and cancellation.
 
         The ``programmatic_tool_call`` tool itself is excluded to prevent
         recursive invocation.
@@ -190,10 +202,15 @@ class PtcTool:
                     # outputs as real Python values (e.g. ``s = add(...) + 1``)
                     # and relies on exceptions, so it must not receive the
                     # finalized Result that the public invoke() returns.
-                    return registry._invoke_raw(tn, kwargs, invocation_id=invocation_id)
+                    with activate_scope(scope):
+                        return registry._invoke_raw(
+                            tn, kwargs, invocation_id=invocation_id
+                        )
 
                 return fn
 
+            if scope is not None:
+                scope.register_alias(tool_name, exposed)
             projections[exposed] = DirectProjection(
                 name=exposed,
                 fn=_make_invoke_fn(tool_name),
@@ -203,7 +220,67 @@ class PtcTool:
         validate_namespace(projections)
         return {name: proj for name, proj in projections.items()}
 
-    def execute(self, code: str, timeout: float | None = None) -> str:
+    def _create_scope(
+        self,
+        invocation_id: str,
+        timeout: float | None,
+        context: ExecutionContext | None,
+        parent_scope: ExecutionScope | None,
+    ) -> ExecutionScope:
+        deadline = time.monotonic() + timeout if timeout is not None else None
+        scope = ExecutionScope(
+            execution_id=invocation_id,
+            parent=parent_scope,
+            deadline=deadline,
+            in_ptc=True,
+            ptc_invocation_id=invocation_id,
+            label="ptc",
+        )
+        if context is not None and context.cancelled:
+            scope.request_cancel("parent execution cancelled")
+        if scope.cancelled:
+            reason = scope.cancel_reason or "cancelled"
+            raise CancelledError(f"Execution was cancelled: {reason}")
+        return scope
+
+    def _runtime_limits(self) -> dict[str, Any]:
+        limits: dict[str, Any] = {}
+        if self._tool_timeout is not None:
+            limits["tool_timeout"] = self._tool_timeout
+        if self._max_tool_calls is not None:
+            limits["max_tool_calls"] = self._max_tool_calls
+        return limits
+
+    def _format_result(self, scope: ExecutionScope, result: Any) -> str:
+        if result.timed_out or (scope.cancel_reason == "execution deadline exceeded"):
+            scope.request_cancel("PTC execution timed out")
+            message = "Error: execution timed out"
+            timeout_tool = getattr(result, "timeout_tool", None)
+            if not timeout_tool:
+                timeout_tool = scope.timeout_call_label()
+            if timeout_tool:
+                message += f" while calling tool '{timeout_tool}'"
+            return self._append_remaining_output(message, result)
+        if scope.cancelled and scope.cancel_reason == "parent execution cancelled":
+            return self._append_remaining_output("Error: execution cancelled", result)
+        if result.return_code != 0:
+            error = result.stderr.strip()
+            message = f"Error:\n{error}" if error else "Error: execution failed"
+            return self._append_remaining_output(message, result)
+        return result.stdout
+
+    def _finish_scope(self, scope: ExecutionScope) -> None:
+        if scope.has_inflight():
+            scope.request_cancel("PTC execution ended with in-flight tool calls")
+            scope.retain_if_pending()
+
+    def execute(
+        self,
+        code: str,
+        timeout: float | None = None,
+        *,
+        _ctx: ExecutionContext | None = None,
+    ) -> str:
         """Execute Python code in a subprocess with tool access via IPC.
 
         Tools registered in the registry are available as callable
@@ -212,6 +289,12 @@ class PtcTool:
         ``registry._invoke_raw()`` with the same access checks and
         logging as ``registry.invoke()``.
 
+        Each execution establishes a host-side scope that propagates
+        ancestry, cancellation and the remaining deadline to nested tool
+        calls.  An outer cancellation context cancels in-flight leaf
+        handles, and a timeout retains host-side handles until their actual
+        cleanup (never replaying an abandoned call).
+
         Use ``print()`` to produce output; only stdout is captured
         and returned.
 
@@ -219,49 +302,50 @@ class PtcTool:
             code: Python source code to execute.
             timeout: Maximum seconds before subprocess is killed.
                 Defaults to the value set at construction time.
+            _ctx: Optional execution context injected by the registry for
+                outer cancellation/deadline propagation.
 
         Returns:
             Captured stdout on success, or an error message prefixed
             with ``"Error:"`` on failure.
 
         Raises:
+            RecursivePtcError: If called inside an active PTC execution.
             ValueError: If AST validation rejects the code.
             SyntaxError: If the code cannot be parsed.
         """
         from ..utils import generate_invocation_id
 
+        parent_scope = current_scope()
+        if parent_scope is not None and parent_scope.in_ptc:
+            raise RecursivePtcError(
+                "Recursive PTC execution rejected: execution "
+                f"{parent_scope.execution_id!r} "
+                f"(ancestry {list(parent_scope.ancestry)!r}) is already running PTC"
+            )
         inv_id = generate_invocation_id("ptc")
         self.last_invocation_id = inv_id
-
-        ns = self._build_namespace(inv_id)
         effective_timeout = timeout if timeout is not None else self._timeout
-
-        limits: dict[str, Any] = {}
-        if self._tool_timeout is not None:
-            limits["tool_timeout"] = self._tool_timeout
-        if self._max_tool_calls is not None:
-            limits["max_tool_calls"] = self._max_tool_calls
-
-        result = self._runtime.execute(
-            code,
-            namespace=ns,
-            timeout=effective_timeout,
-            **limits,
-        )
-
-        if result.timed_out:
-            message = "Error: execution timed out"
-            timeout_tool = getattr(result, "timeout_tool", None)
-            if timeout_tool:
-                message += f" while calling tool '{timeout_tool}'"
-            return self._append_remaining_output(message, result)
-
-        if result.return_code != 0:
-            error = result.stderr.strip()
-            message = f"Error:\n{error}" if error else "Error: execution failed"
-            return self._append_remaining_output(message, result)
-
-        return result.stdout
+        scope = self._create_scope(inv_id, effective_timeout, _ctx, parent_scope)
+        ns = self._build_namespace(inv_id, scope=scope)
+        limits = self._runtime_limits()
+        watcher = scope.start_watch(_ctx)
+        try:
+            try:
+                with scope.activate():
+                    result = self._runtime.execute(
+                        code,
+                        namespace=ns,
+                        timeout=effective_timeout,
+                        **limits,
+                    )
+            except BaseException:
+                scope.request_cancel("PTC execution failed")
+                raise
+            return self._format_result(scope, result)
+        finally:
+            watcher.stop()
+            self._finish_scope(scope)
 
     @staticmethod
     def _append_remaining_output(message: str, result: Any) -> str:
@@ -275,7 +359,13 @@ class PtcTool:
             parts.append(stderr)
         return "\n".join(parts)
 
-    def run(self, code: str, timeout: float | None = None) -> str:
+    def run(
+        self,
+        code: str,
+        timeout: float | None = None,
+        *,
+        _ctx: ExecutionContext | None = None,
+    ) -> str:
         """Execute *code* and report a rejected program as text.
 
         :meth:`execute` raises ``ValueError`` when the AST validator blocks
@@ -292,6 +382,6 @@ class PtcTool:
             Captured stdout, or an ``"Error:"`` message.
         """
         try:
-            return self.execute(code, timeout=timeout)
+            return self.execute(code, timeout=timeout, _ctx=_ctx)
         except (ValueError, SyntaxError) as exc:
             return f"Error: code rejected before execution: {exc}"
