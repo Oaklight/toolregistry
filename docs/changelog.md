@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-27
+
 ### Added
 
 - **Isolated target-environment execution** (#546, #548–#552): the public `toolregistry.environment` API (also re-exported from `toolregistry.api`) can run ordinary callables in a separate target Python interpreter without importing target modules into the host and without any SDK in the target. `EnvironmentWorker` launches `<interpreter> -I <stdlib bootstrap> --fd N --generation G`, validates the `hello` handshake (protocol 1, Python version, prefix, generation, capabilities), uses strict JSON framed IPC (4-byte big-endian length, 16 MiB ceiling), host-owned deadlines, ordered progress/chunk sequence numbers, cooperative cancel with bounded grace, structured target errors, on-demand worker replacement, and bounded worker-loss diagnostics (`lost_detail`, `diagnostics()`, `stderr_tail`, `stdout_tail`). Public exceptions: `EnvironmentError`, `EnvironmentProtocolError` (`outcome_unknown`), `EnvironmentHandshakeError`, `EnvironmentValueError` (`path`), `EnvironmentCallError`, `EnvironmentWorkerLost`, `EnvironmentUnknownOutcome`, `EnvironmentAffinityLost`, `EnvironmentQueueFull`. See [Managed Target Environments](usage/environments.md).
