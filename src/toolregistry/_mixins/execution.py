@@ -43,6 +43,24 @@ def _tool_submit_fn(tool: Tool, *, use_async: bool = False) -> Callable[..., Any
     return make_submit_fn(run, should_inject_context(tool.callable))
 
 
+def _environment_submission_for_tool(tool: Any, engine: Any) -> Any:
+    """Resolve an environment submission callback from V2 binding attributes."""
+    callable_obj = getattr(tool, "callable", None)
+    target = getattr(tool, "_environment_target", None)
+    if target is None:
+        target = getattr(callable_obj, "environment_target", None)
+    if target is not None:
+        builder = getattr(engine, "_environment_submission_for", None)
+        if builder is not None:
+            return builder(target)
+    submission = getattr(tool, "_environment_submission", None)
+    if submission is None:
+        submission = getattr(callable_obj, "environment_submission", None)
+    if callable(submission):
+        return submission
+    return None
+
+
 def _with_context(
     submit_fn: Callable[..., Any],
     kwargs: dict[str, Any],
@@ -58,6 +76,7 @@ def _with_context(
     if (
         context is None
         or backend is process_backend
+        or getattr(submit_fn, "_environment_submission", None) is not None
         or not getattr(submit_fn, "_accepts_ctx", False)
     ):
         return kwargs
@@ -182,6 +201,10 @@ class ExecutionMixin:
         self, tool: Tool, *, use_async: bool = False
     ) -> Callable[..., Any]:
         fn = _tool_submit_fn(tool, use_async=use_async)
+        environment = _environment_submission_for_tool(tool, self._engine)
+        if environment is not None:
+            setattr(fn, "_environment_submission", environment)
+            return fn
         binding = getattr(self, "_resident_bindings", {}).get(id(tool))
         if binding is not None and binding[0] is tool:
             group, tool_id = binding[1:]

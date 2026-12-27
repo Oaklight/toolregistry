@@ -268,6 +268,9 @@ class InlineBackend:
         execution_id: str | None = None,
         timeout: float | None = None,
     ) -> ExecutionHandle:
+        environment = getattr(fn, "_environment_submission", None)
+        if environment is not None:
+            return environment(kwargs, execution_id=execution_id, timeout=timeout)
         exec_id = execution_id or uuid.uuid4().hex
 
         # Detect whether the callable is async so the handle can choose

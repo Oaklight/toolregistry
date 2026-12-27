@@ -9,6 +9,12 @@ from ._async_backend import _AsyncBackend
 from ._process_backend import ProcessPoolBackend, _CallableSerializationError
 from ._thread_backend import ThreadBackend
 from ._resident_worker import _DirectResidentWorkerBackend
+from ._environment_worker import (
+    DEFAULT_REQUIRED_CAPABILITIES,
+    EnvironmentExecutionHandle,
+    EnvironmentTarget,
+    EnvironmentWorkerGroup,
+)
 
 
 class ExecutionEngine:
@@ -29,6 +35,7 @@ class ExecutionEngine:
         self.inline_backend = InlineBackend()
         self._async_backend = _AsyncBackend()
         self._resident_groups: dict[str, _DirectResidentWorkerBackend] = {}
+        self._environment_groups: dict[tuple[str, str], EnvironmentWorkerGroup] = {}
 
     def _backend_for(self, name: str) -> ExecutionBackend:
         """Map a backend name to its backend instance."""
@@ -136,10 +143,118 @@ class ExecutionEngine:
     def _remove_worker_group(self, group_id: str, *, wait: bool = True) -> None:
         self._resident_groups.pop(group_id).shutdown(wait=wait)
 
+    def _register_environment_group(
+        self,
+        target: EnvironmentTarget,
+        *,
+        max_workers: int = 1,
+        max_detached_workers: int = 0,
+        expected_prefix: str | None = None,
+        expected_python_version: str | None = None,
+        required_capabilities: Any = DEFAULT_REQUIRED_CAPABILITIES,
+        handshake_timeout: float = 10.0,
+        cancel_grace: float = 1.0,
+        shutdown_grace: float = 1.0,
+        bootstrap_path: str | None = None,
+    ) -> None:
+        """Register the worker group for an immutable environment snapshot."""
+        if not isinstance(target, EnvironmentTarget):
+            raise TypeError("target must be an EnvironmentTarget")
+        key = (target.environment_id, target.generation_id)
+        existing = self._environment_groups.get(key)
+        if existing is not None:
+            if existing.interpreter != target.interpreter:
+                raise ValueError(
+                    "Cannot retarget environment group "
+                    f"{key!r} to interpreter {target.interpreter!r}"
+                )
+            return
+        self._environment_groups[key] = EnvironmentWorkerGroup(
+            target.environment_id,
+            target.generation_id,
+            target.interpreter,
+            max_workers=max_workers,
+            max_detached_workers=max_detached_workers,
+            expected_prefix=expected_prefix,
+            expected_python_version=expected_python_version,
+            required_capabilities=required_capabilities,
+            handshake_timeout=handshake_timeout,
+            cancel_grace=cancel_grace,
+            shutdown_grace=shutdown_grace,
+            bootstrap_path=bootstrap_path,
+        )
+
+    def _submit_environment(
+        self,
+        target: EnvironmentTarget,
+        arguments: dict[str, Any],
+        *,
+        execution_id: str | None = None,
+        timeout: float | None = None,
+        queue_timeout: float | None = None,
+        execution_timeout: float | None = None,
+        detached: bool = False,
+        detach_after: float | None = None,
+        affinity: str | None = None,
+    ) -> EnvironmentExecutionHandle:
+        """Submit a call pinned to the snapshot's environment and generation."""
+        if not isinstance(target, EnvironmentTarget):
+            raise TypeError("target must be an EnvironmentTarget")
+        key = (target.environment_id, target.generation_id)
+        group = self._environment_groups.get(key)
+        if group is None:
+            raise KeyError(f"Environment group is not registered: {key!r}")
+        if group.interpreter != target.interpreter:
+            raise ValueError(
+                "Environment target interpreter does not match the "
+                "registered generation snapshot"
+            )
+        return group._submit(
+            module=target.module,
+            qualname=target.qualname,
+            arguments=arguments,
+            tool_id=target.tool_id,
+            source_id=target.source_id,
+            execution_id=execution_id,
+            timeout=timeout,
+            queue_timeout=queue_timeout,
+            execution_timeout=execution_timeout,
+            detached=detached,
+            detach_after=detach_after,
+            affinity=affinity,
+        )
+
+    def _environment_submission_for(
+        self, target: EnvironmentTarget
+    ) -> Callable[..., EnvironmentExecutionHandle]:
+        """Return a ``fn._environment_submission`` callback for *target*."""
+        if not isinstance(target, EnvironmentTarget):
+            raise TypeError("target must be an EnvironmentTarget")
+
+        def submit(
+            kwargs: dict[str, Any], **options: Any
+        ) -> EnvironmentExecutionHandle:
+            return self._submit_environment(target, kwargs, **options)
+
+        return submit
+
+    def _remove_environment_group(
+        self,
+        environment_id: str,
+        generation_id: str,
+        *,
+        wait: bool = True,
+    ) -> None:
+        """Drain and remove one environment generation group."""
+        key = (environment_id, generation_id)
+        self._environment_groups.pop(key).shutdown(wait=wait)
+
     def shutdown(self, wait: bool = False) -> None:
         """Release pools; subsequent submissions recreate them lazily."""
         self._async_backend.shutdown(wait=wait)
         self.thread_backend.shutdown(wait=wait)
         self.process_backend.shutdown(wait=wait)
         for group in self._resident_groups.values():
+            group.shutdown(wait=wait)
+        for group in self._environment_groups.values():
             group.shutdown(wait=wait)
