@@ -281,6 +281,12 @@ def _wait_until(predicate, timeout=5.0):
     return predicate()
 
 
+def _wait_dispatched(handle, timeout=5.0):
+    assert _wait_until(
+        lambda: handle._state.dispatched and handle._future.running(), timeout
+    )
+
+
 def _write_fake_bootstrap(tmp_path, body, name="fake_worker.py"):
     script = pathlib.Path(tmp_path) / name
     template = """
@@ -906,7 +912,7 @@ def test_worker_stdout_and_stderr_drained_separately(worker_factory):
 def test_cooperative_cancel_keeps_worker_usable(worker_factory):
     worker = worker_factory()
     handle = _call(worker, "slow_coop")
-    time.sleep(0.1)
+    _wait_dispatched(handle)
     assert handle.cancel()
     assert not handle.cancel()
     with pytest.raises(CancelledError):
@@ -919,7 +925,7 @@ def test_cancel_unresponsive_retires_after_grace(worker_factory, tmp_path):
     worker = worker_factory(cancel_grace=0.2)
     marker = str(tmp_path / "marker.txt")
     handle = _call(worker, "slow_block", {"seconds": 10})
-    time.sleep(0.1)
+    _wait_dispatched(handle)
     assert handle.cancel()
     start = time.monotonic()
     with pytest.raises(EnvironmentUnknownOutcome, match="outcome unknown"):
@@ -935,6 +941,7 @@ def test_queued_cancel_never_dispatches(worker_factory, tmp_path):
     worker = worker_factory(cancel_grace=0.2)
     marker = str(tmp_path / "queued.txt")
     blocker = _call(worker, "slow_block", {"seconds": 10})
+    _wait_dispatched(blocker)
     queued = _call(worker, "mark", {"marker": marker, "value": "queued"})
     assert queued.cancel()
     with pytest.raises(CancelledError):
@@ -958,7 +965,7 @@ def test_deadlines_and_queue_timeout(engine_factory, target):
 
     slow = _target(interpreter=target.python, qualname="slow")
     handle = engine._submit_environment(slow, {"seconds": 0.3})
-    time.sleep(0.05)
+    _wait_dispatched(handle)
     queued = engine._submit_environment(
         target_call, {"a": 1, "b": 1}, queue_timeout=0.01
     )
@@ -1251,7 +1258,7 @@ def test_close_semantics(worker_factory, target):
 
     worker = worker_factory()
     handle = _call(worker, "slow_block", {"seconds": 10})
-    time.sleep(0.1)
+    _wait_dispatched(handle)
     start = time.monotonic()
     worker.close(wait=False)
     assert time.monotonic() - start < 2
