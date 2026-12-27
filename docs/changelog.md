@@ -16,6 +16,8 @@ hide:
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-27
+
 ### 新增
 
 - **隔离的目标环境执行**（#546，#548–#552）：公开的 `toolregistry.environment` API（同时从 `toolregistry.api` 重新导出）可以在独立的目标 Python 解释器中运行普通 callable，不向宿主导入目标模块，目标也无需任何 SDK。`EnvironmentWorker` 以 `<interpreter> -I <纯标准库引导脚本> --fd N --generation G` 启动目标，校验 `hello` 握手（协议 1、Python 版本、prefix、generation、能力），使用严格 JSON 帧式 IPC（4 字节大端长度、16 MiB 上限）、宿主掌控的截止时间、按序 progress/chunk 序号、带有限宽限期的协作式取消、结构化目标错误、按需替换 worker，以及有界的 worker 丢失诊断（`lost_detail`、`diagnostics()`、`stderr_tail`、`stdout_tail`）。公开异常：`EnvironmentError`、`EnvironmentProtocolError`（`outcome_unknown`）、`EnvironmentHandshakeError`、`EnvironmentValueError`（`path`）、`EnvironmentCallError`、`EnvironmentWorkerLost`、`EnvironmentUnknownOutcome`、`EnvironmentAffinityLost`、`EnvironmentQueueFull`。见[托管目标环境](usage/environments.md)。
