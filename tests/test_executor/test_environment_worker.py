@@ -1662,6 +1662,7 @@ def test_shutdown_and_group_removal_release_budget(engine_factory, target):
     slow1 = _target(env_id="env-1", interpreter=target.python, qualname="slow")
     assert isinstance(engine._submit_environment(pid1, {}).result(10), int)
     detached = engine._submit_environment(slow1, {"seconds": 0.4}, detached=True)
+    _wait_dispatched(detached)
     assert engine.environment_budget.used_workers == 2
     engine._remove_environment_group("env-1", "gen-1", wait=False)
     assert engine.environment_budget.used_workers == 0
