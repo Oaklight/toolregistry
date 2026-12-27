@@ -26,6 +26,7 @@ from toolregistry.executor._environment_worker import (
     EnvironmentUnknownOutcome,
     EnvironmentValueError,
     EnvironmentWorker,
+    EnvironmentWorkerBudget,
     EnvironmentWorkerLost,
     FrameChannel,
     decode_frame_body,
@@ -83,6 +84,11 @@ def slow_block(seconds=10):
 def slow(seconds):
     time.sleep(seconds)
     return "slept"
+
+
+def slow_pid(seconds):
+    time.sleep(seconds)
+    return os.getpid()
 
 
 def crash(marker):
@@ -233,8 +239,8 @@ def worker_factory(target):
 def engine_factory():
     engines = []
 
-    def make():
-        engine = ExecutionEngine()
+    def make(**kwargs):
+        engine = ExecutionEngine(**kwargs)
         engines.append(engine)
         return engine
 
@@ -1264,3 +1270,417 @@ def test_close_semantics(worker_factory, target):
     assert time.monotonic() - start < 2
     with pytest.raises(EnvironmentUnknownOutcome):
         handle.result(5)
+
+
+# ---------------------------------------------------------------------------
+# V4 resource budget, lazy startup, idle eviction and elastic bounds
+# ---------------------------------------------------------------------------
+
+
+def test_budget_validation_and_accounting():
+    with pytest.raises(ValueError):
+        EnvironmentWorkerBudget(max_workers=0)
+    with pytest.raises(ValueError):
+        EnvironmentWorkerBudget(max_workers=True)
+    with pytest.raises(ValueError):
+        EnvironmentWorkerBudget(max_workers=2, max_workers_per_environment=0)
+    budget = EnvironmentWorkerBudget(max_workers=2, max_workers_per_environment=1)
+    assert budget.max_workers == 2
+    assert budget.max_workers_per_environment == 1
+    assert budget.used_workers == 0
+    first = budget.try_acquire("env-a")
+    assert first is not None
+    assert budget.snapshot() == {
+        "max_workers": 2,
+        "max_workers_per_environment": 1,
+        "used_workers": 1,
+        "by_environment": {"env-a": 1},
+    }
+    assert budget.try_acquire("env-a") is None
+    second = budget.try_acquire("env-b")
+    assert second is not None
+    assert budget.try_acquire("env-c") is None
+    assert first.release() is True
+    assert first.release() is False
+    assert budget.used_workers == 1
+    assert budget.used_workers_for_environment("env-a") == 0
+    assert second.release() is True
+    assert budget.used_workers == 0
+    assert EnvironmentWorkerBudget(max_workers=3).max_workers_per_environment == 3
+
+
+def test_lazy_startup_and_idle_eviction(engine_factory, target):
+    engine = engine_factory(max_environment_workers=1)
+    base = _target(interpreter=target.python)
+    engine._register_environment_group(base, max_workers=1, idle_lease=0.05)
+    group = engine._environment_groups[("env-1", "gen-1")]
+    assert group.worker_count == 0
+    assert group.detached_worker_count == 0
+    assert group._sweeper_thread is None
+    assert engine.environment_budget.used_workers == 0
+    assert group._workers == []
+
+    pid_target = _target(interpreter=target.python, qualname="pid")
+    pid = engine._submit_environment(pid_target, {}).result(10)
+    assert isinstance(pid, int)
+    assert group.worker_count == 1
+    assert engine.environment_budget.used_workers == 1
+    worker = group._workers[0]
+    assert worker.alive
+    assert group._sweeper_thread is not None
+    assert _wait_until(
+        lambda: group.worker_count == 0 and engine.environment_budget.used_workers == 0
+    )
+    assert not worker.alive
+
+    slow_target = _target(interpreter=target.python, qualname="slow")
+    handle = engine._submit_environment(slow_target, {"seconds": 0.3})
+    _wait_dispatched(handle)
+    active_worker = group._workers[0]
+    time.sleep(0.15)
+    assert group.worker_count == 1
+    assert engine.environment_budget.used_workers == 1
+    assert active_worker.alive
+    assert handle.result(10) == "slept"
+    assert _wait_until(
+        lambda: group.worker_count == 0 and engine.environment_budget.used_workers == 0
+    )
+    assert not active_worker.alive
+
+    with pytest.raises(ValueError, match="idle_lease"):
+        engine._register_environment_group(
+            _target(env_id="env-bad", interpreter=target.python),
+            idle_lease=0,
+        )
+
+
+def test_idle_eviction_preserves_affinity(engine_factory, target):
+    engine = engine_factory(max_environment_workers=1)
+    base = _target(interpreter=target.python)
+    engine._register_environment_group(base, max_workers=1, idle_lease=0.05)
+    group = engine._environment_groups[("env-1", "gen-1")]
+    bump = _target(interpreter=target.python, qualname="bump")
+    assert engine._submit_environment(bump, {"value": 1}, affinity="a").result(10) == 1
+    worker = group._workers[0]
+    time.sleep(0.15)
+    assert group.worker_count == 1
+    assert group._affinities["a"] is worker
+    assert engine.environment_budget.used_workers == 1
+    assert worker.alive
+    assert engine._submit_environment(bump, {"value": 2}, affinity="a").result(10) == 3
+    assert group._affinities["a"] is worker
+
+    env2 = _target(env_id="env-2", interpreter=target.python)
+    engine._register_environment_group(env2, max_workers=1)
+    pid_target = _target(env_id="env-2", interpreter=target.python, qualname="pid")
+    with pytest.raises(EnvironmentQueueFull):
+        engine._submit_environment(pid_target, {})
+    assert engine.environment_budget.used_workers == 1
+    engine_groups = engine._environment_groups
+    assert engine_groups[("env-2", "gen-1")].worker_count == 0
+
+
+def test_pressure_eviction_reclaims_idle_unleased_worker(engine_factory, target):
+    engine = engine_factory(max_environment_workers=1)
+    env1 = _target(env_id="env-1", interpreter=target.python)
+    engine._register_environment_group(env1, max_workers=1, idle_lease=60.0)
+    group1 = engine._environment_groups[("env-1", "gen-1")]
+    pid_target1 = _target(env_id="env-1", interpreter=target.python, qualname="pid")
+    pid1 = engine._submit_environment(pid_target1, {}).result(10)
+    old_worker = group1._workers[0]
+    assert engine.environment_budget.used_workers == 1
+
+    env2 = _target(env_id="env-2", interpreter=target.python)
+    engine._register_environment_group(env2, max_workers=1)
+    group2 = engine._environment_groups[("env-2", "gen-1")]
+    pid_target2 = _target(env_id="env-2", interpreter=target.python, qualname="pid")
+    pid2 = engine._submit_environment(pid_target2, {}).result(10)
+    assert pid2 != pid1
+    assert group1.worker_count == 0
+    assert group2.worker_count == 1
+    assert engine.environment_budget.used_workers == 1
+    assert _wait_until(lambda: not old_worker.alive)
+
+    slow_target2 = _target(env_id="env-2", interpreter=target.python, qualname="slow")
+    slow = engine._submit_environment(slow_target2, {"seconds": 0.3})
+    _wait_dispatched(slow)
+    with pytest.raises(EnvironmentQueueFull):
+        engine._submit_environment(pid_target1, {})
+    assert engine.environment_budget.used_workers == 1
+    assert slow.result(10) == "slept"
+    assert _wait_until(lambda: group2.idle_worker_count == 1)
+    assert engine._submit_environment(pid_target1, {}).result(10) != pid2
+    assert group2.worker_count == 0
+    assert engine.environment_budget.used_workers == 1
+
+
+def test_global_contention_rejects_or_waits_by_queue_timeout(engine_factory, target):
+    engine = engine_factory(max_environment_workers=2)
+    groups = {}
+    slow_targets = {}
+    for env_id in ("env-1", "env-2", "env-3"):
+        base = _target(env_id=env_id, interpreter=target.python)
+        engine._register_environment_group(base, max_workers=1)
+        groups[env_id] = engine._environment_groups[(env_id, "gen-1")]
+        slow_targets[env_id] = _target(
+            env_id=env_id, interpreter=target.python, qualname="slow"
+        )
+    first = engine._submit_environment(slow_targets["env-1"], {"seconds": 0.4})
+    second = engine._submit_environment(slow_targets["env-2"], {"seconds": 0.4})
+    _wait_dispatched(first)
+    _wait_dispatched(second)
+    assert engine.environment_budget.used_workers == 2
+    with pytest.raises(EnvironmentQueueFull):
+        engine._submit_environment(slow_targets["env-3"], {"seconds": 0.4})
+    with pytest.raises(TimeoutError, match="queue deadline"):
+        engine._submit_environment(
+            slow_targets["env-3"], {"seconds": 0.4}, queue_timeout=0.05
+        )
+    assert engine.environment_budget.used_workers == 2
+    assert groups["env-3"].worker_count == 0
+    third = engine._submit_environment(
+        slow_targets["env-3"], {"seconds": 0.2}, queue_timeout=5.0
+    )
+    assert engine.environment_budget.used_workers <= 2
+    assert third.result(10) == "slept"
+    assert first.result(10) == "slept"
+    assert second.result(10) == "slept"
+    assert groups["env-3"].worker_count == 1
+    assert engine.environment_budget.used_workers <= 2
+
+
+def test_per_environment_cap_across_generations(engine_factory, target):
+    engine = engine_factory(
+        max_environment_workers=4, max_environment_workers_per_environment=1
+    )
+    gen1 = _target(env_id="env-1", gen_id="gen-1", interpreter=target.python)
+    gen2 = _target(env_id="env-1", gen_id="gen-2", interpreter=target.python)
+    other = _target(env_id="env-2", gen_id="gen-1", interpreter=target.python)
+    for base in (gen1, gen2, other):
+        engine._register_environment_group(base, max_workers=1)
+    slow_gen1 = _target(
+        env_id="env-1", gen_id="gen-1", interpreter=target.python, qualname="slow"
+    )
+    slow_gen2 = _target(
+        env_id="env-1", gen_id="gen-2", interpreter=target.python, qualname="slow"
+    )
+    slow_other = _target(
+        env_id="env-2", gen_id="gen-1", interpreter=target.python, qualname="slow"
+    )
+    first = engine._submit_environment(slow_gen1, {"seconds": 0.4})
+    _wait_dispatched(first)
+    assert engine.environment_budget.used_workers_for_environment("env-1") == 1
+    with pytest.raises(EnvironmentQueueFull):
+        engine._submit_environment(slow_gen2, {"seconds": 0.4})
+    other_handle = engine._submit_environment(slow_other, {"seconds": 0.4})
+    _wait_dispatched(other_handle)
+    assert engine.environment_budget.used_workers == 2
+    assert first.result(10) == "slept"
+    assert _wait_until(
+        lambda: engine._environment_groups[("env-1", "gen-1")].idle_worker_count == 1
+    )
+    second = engine._submit_environment(slow_gen2, {"seconds": 0.2})
+    assert second.result(10) == "slept"
+    assert engine.environment_budget.snapshot()["by_environment"] == {
+        "env-1": 1,
+        "env-2": 1,
+    }
+    assert engine._environment_groups[("env-1", "gen-1")].worker_count == 0
+    assert engine._environment_groups[("env-2", "gen-1")].worker_count == 1
+    assert other_handle.result(10) == "slept"
+
+
+def test_local_pool_caps_and_queues_on_existing_workers(engine_factory, target):
+    engine = engine_factory(max_environment_workers=8)
+    base = _target(env_id="env-1", interpreter=target.python)
+    engine._register_environment_group(base, max_workers=2)
+    group = engine._environment_groups[("env-1", "gen-1")]
+    slow_pid = _target(env_id="env-1", interpreter=target.python, qualname="slow_pid")
+    handles = [
+        engine._submit_environment(slow_pid, {"seconds": 0.25}) for _ in range(2)
+    ]
+    _wait_dispatched(handles[0])
+    _wait_dispatched(handles[1])
+    assert group.worker_count == 2
+    assert engine.environment_budget.used_workers == 2
+    pids = {handle.result(10) for handle in handles}
+    assert len(pids) == 2
+    queued = [engine._submit_environment(slow_pid, {"seconds": 0.2}) for _ in range(4)]
+    assert group.worker_count == 2
+    assert engine.environment_budget.used_workers == 2
+    queued_pids = {handle.result(10) for handle in queued}
+    assert queued_pids <= pids
+
+    single = _target(env_id="env-2", interpreter=target.python)
+    engine._register_environment_group(single, max_workers=1)
+    single_group = engine._environment_groups[("env-2", "gen-1")]
+    slow_pid_single = _target(
+        env_id="env-2", interpreter=target.python, qualname="slow_pid"
+    )
+    first = engine._submit_environment(slow_pid_single, {"seconds": 0.25})
+    _wait_dispatched(first)
+    second = engine._submit_environment(slow_pid_single, {"seconds": 0.05})
+    assert single_group.worker_count == 1
+    assert engine.environment_budget.used_workers == 3
+    assert first.result(10) == second.result(10)
+
+
+def test_detached_elastic_capacity_bounded_by_global_budget(engine_factory, target):
+    engine = engine_factory(max_environment_workers=2)
+    base = _target(env_id="env-1", interpreter=target.python)
+    engine._register_environment_group(base, max_workers=1, max_detached_workers=2)
+    group = engine._environment_groups[("env-1", "gen-1")]
+    pid_target = _target(env_id="env-1", interpreter=target.python, qualname="pid")
+    slow_target = _target(env_id="env-1", interpreter=target.python, qualname="slow")
+    assert isinstance(engine._submit_environment(pid_target, {}).result(10), int)
+    assert group.worker_count == 1
+    first = engine._submit_environment(slow_target, {"seconds": 0.4}, detached=True)
+    assert engine.environment_budget.used_workers == 2
+    assert group.detached_worker_count == 1
+    assert group.worker_count == 1
+    second = engine._submit_environment(slow_target, {"seconds": 0.4}, detached=True)
+    assert engine.environment_budget.used_workers == 2
+    assert group.detached_worker_count == 2
+    assert group.worker_count == 0
+    with pytest.raises(EnvironmentQueueFull):
+        engine._submit_environment(slow_target, {"seconds": 0.4}, detached=True)
+    assert engine.environment_budget.used_workers == 2
+    assert first.result(10) == "slept"
+    assert second.result(10) == "slept"
+    assert _wait_until(
+        lambda: (
+            group.detached_worker_count == 0
+            and engine.environment_budget.used_workers == 0
+        )
+    )
+
+    normal = engine._submit_environment(slow_target, {"seconds": 0.4})
+    _wait_dispatched(normal)
+    detached = engine._submit_environment(slow_target, {"seconds": 0.4}, detached=True)
+    assert engine.environment_budget.used_workers == 2
+    with pytest.raises(EnvironmentQueueFull):
+        engine._submit_environment(slow_target, {"seconds": 0.4}, detached=True)
+    assert engine.environment_budget.used_workers == 2
+    assert normal.result(10) == "slept"
+    assert detached.result(10) == "slept"
+    assert _wait_until(
+        lambda: (
+            group.detached_worker_count == 0
+            and engine.environment_budget.used_workers == 1
+        )
+    )
+
+
+def test_detach_after_replacement_accounted_against_global_budget(
+    engine_factory, target
+):
+    engine = engine_factory(max_environment_workers=2)
+    env1 = _target(env_id="env-1", interpreter=target.python)
+    env2 = _target(env_id="env-2", interpreter=target.python)
+    engine._register_environment_group(env1, max_workers=1, max_detached_workers=1)
+    engine._register_environment_group(env2, max_workers=1)
+    group1 = engine._environment_groups[("env-1", "gen-1")]
+    slow1 = _target(env_id="env-1", interpreter=target.python, qualname="slow")
+    slow2 = _target(env_id="env-2", interpreter=target.python, qualname="slow")
+    pid1 = _target(env_id="env-1", interpreter=target.python, qualname="pid")
+    first = engine._submit_environment(slow1, {"seconds": 0.8}, detach_after=0.05)
+    second = engine._submit_environment(slow2, {"seconds": 0.8})
+    _wait_dispatched(second)
+    assert _wait_until(lambda: bool(group1._detached))
+    assert group1.worker_count == 0
+    assert engine.environment_budget.used_workers == 2
+    with pytest.raises(EnvironmentQueueFull):
+        engine._submit_environment(pid1, {})
+    assert engine.environment_budget.used_workers == 2
+    assert group1.worker_count == 0
+    assert first.result(10) == "slept"
+    assert second.result(10) == "slept"
+    assert _wait_until(
+        lambda: not group1._detached and engine.environment_budget.used_workers == 1
+    )
+    assert isinstance(engine._submit_environment(pid1, {}).result(10), int)
+    assert engine.environment_budget.used_workers <= 2
+
+
+def test_broken_worker_accounting_replacement_and_reclaim(
+    engine_factory, target, tmp_path
+):
+    engine = engine_factory(max_environment_workers=1)
+    env1 = _target(env_id="env-1", interpreter=target.python)
+    engine._register_environment_group(env1, max_workers=1, cancel_grace=0.2)
+    group1 = engine._environment_groups[("env-1", "gen-1")]
+    pid1 = _target(env_id="env-1", interpreter=target.python, qualname="pid")
+    crash1 = _target(env_id="env-1", interpreter=target.python, qualname="crash")
+    first_pid = engine._submit_environment(pid1, {}).result(10)
+    marker = str(tmp_path / "v4-crash.txt")
+    with pytest.raises(EnvironmentUnknownOutcome):
+        engine._submit_environment(crash1, {"marker": marker}).result(10)
+    assert engine.environment_budget.used_workers == 1
+    assert group1.worker_count == 1
+    broken_worker = group1._workers[0]
+    assert not broken_worker.is_usable()
+
+    env2 = _target(env_id="env-2", interpreter=target.python)
+    engine._register_environment_group(env2, max_workers=1)
+    group2 = engine._environment_groups[("env-2", "gen-1")]
+    pid2 = _target(env_id="env-2", interpreter=target.python, qualname="pid")
+    second_pid = engine._submit_environment(pid2, {}).result(10)
+    assert second_pid != first_pid
+    assert group1.worker_count == 0
+    assert group2.worker_count == 1
+    assert engine.environment_budget.used_workers == 1
+    assert _wait_until(lambda: not broken_worker.alive)
+
+    third_pid = engine._submit_environment(pid1, {}).result(10)
+    assert third_pid != second_pid
+    assert group1.worker_count == 1
+    assert group2.worker_count == 0
+    assert engine.environment_budget.used_workers == 1
+
+    replacement = engine_factory(max_environment_workers=1)
+    replacement._register_environment_group(env1, max_workers=1, cancel_grace=0.2)
+    rgroup = replacement._environment_groups[("env-1", "gen-1")]
+    first_pid = replacement._submit_environment(pid1, {}).result(10)
+    with pytest.raises(EnvironmentUnknownOutcome):
+        replacement._submit_environment(
+            crash1, {"marker": str(tmp_path / "v4-crash-2.txt")}
+        ).result(10)
+    assert replacement.environment_budget.used_workers == 1
+    add = _target(env_id="env-1", interpreter=target.python, qualname="add")
+    assert replacement._submit_environment(add, {"a": 1, "b": 2}).result(10) == 3
+    assert replacement.environment_budget.used_workers == 1
+    assert rgroup.worker_count == 1
+    new_pid = replacement._submit_environment(pid1, {}).result(10)
+    assert new_pid != first_pid
+
+
+def test_shutdown_and_group_removal_release_budget(engine_factory, target):
+    engine = engine_factory(max_environment_workers=2)
+    env1 = _target(env_id="env-1", interpreter=target.python)
+    engine._register_environment_group(env1, max_workers=1, max_detached_workers=1)
+    pid1 = _target(env_id="env-1", interpreter=target.python, qualname="pid")
+    slow1 = _target(env_id="env-1", interpreter=target.python, qualname="slow")
+    assert isinstance(engine._submit_environment(pid1, {}).result(10), int)
+    detached = engine._submit_environment(slow1, {"seconds": 0.4}, detached=True)
+    _wait_dispatched(detached)
+    assert engine.environment_budget.used_workers == 2
+    engine._remove_environment_group("env-1", "gen-1", wait=False)
+    assert engine.environment_budget.used_workers == 0
+    assert engine.environment_budget.snapshot()["by_environment"] == {}
+    with pytest.raises(EnvironmentUnknownOutcome):
+        detached.result(5)
+    with pytest.raises(KeyError):
+        engine._submit_environment(pid1, {})
+
+    env2 = _target(env_id="env-2", interpreter=target.python)
+    engine._register_environment_group(env2, max_workers=1)
+    group2 = engine._environment_groups[("env-2", "gen-1")]
+    pid2 = _target(env_id="env-2", interpreter=target.python, qualname="pid")
+    assert isinstance(engine._submit_environment(pid2, {}).result(10), int)
+    assert engine.environment_budget.used_workers == 1
+    engine.shutdown(wait=False)
+    assert engine.environment_budget.used_workers == 0
+    assert group2.worker_count == 0
+    assert group2.detached_worker_count == 0
+    assert isinstance(engine._submit_environment(pid2, {}).result(10), int)
+    assert engine.environment_budget.used_workers == 1
