@@ -86,7 +86,7 @@ To watch or cancel one call, create the context yourself and pass it as `context
 ctx = ExecutionContext()
 ctx._add_progress_listener(lambda report: print(report.message))
 result = registry.invoke("long_running_task", {"data": items}, context=ctx)
-# from another thread: ctx._request_cancel()
+# from another thread: ctx.cancel()  (ctx._request_cancel() still works)
 ```
 
 The process backend cannot share a context across processes, so it ignores `context=` and gives the tool a fresh one.
@@ -99,6 +99,9 @@ The process backend cannot share a context across processes, so it ignores `cont
 | `check_cancelled()` | Raises `CancelledError` if cancelled |
 | `report_progress(fraction, message, detail)` | Emit a progress update |
 | `report_result(detail)` | Emit a partial result without completing execution |
+| `cancel()` | Request cooperative cancellation (idempotent, thread-safe); environment-bound handles receive an environment `cancel` request |
+
+For environment-bound tools, a caller-supplied `context=` is bridged to the host-side `EnvironmentExecutionHandle`: progress reports are forwarded to host listeners, `ctx.cancel()` cancels the target call cooperatively, and `ToolMetadata.timeout` becomes the worker-owned execution deadline. The `ExecutionContext` object is never serialized or sent to the target worker. See [Managed Target Environments](../../usage/environments.md).
 
 ## ExecutionHandle
 

@@ -140,6 +140,34 @@ registry.ptc.enable(max_tool_calls=20)
 registry.ptc.disable()
 ```
 
+## Tools in target environments
+
+Tools registered through `toolregistry.environment` run in their own target
+Python interpreter, and one PTC program can compose tools from different
+environments with conflicting packages. Tool calls still go through
+`registry._invoke_raw()` in the host, so permissions, enable state and logging
+stay host-side, and the target environment needs no SDK.
+
+- **Execution scope**: nested calls propagate ancestry, remaining deadline and
+  cancellation. PTC orchestration holds no environment worker slot; leaf calls
+  acquire and release worker capacity. Recursive PTC is rejected before enqueue
+  (`RecursivePtcError`), and a synchronous nested wait holding a required leaf
+  slot is rejected (`NestedWaitDeadlockError`) instead of deadlocking.
+- **Strict value boundary**: environment-tool arguments and results must be
+  JSON-native. Codecell tagged Python values (`datetime`, `date`, `time`,
+  `timedelta`, `Decimal`, `UUID`, `Path`, `set`, `frozenset`, `bytes`,
+  `bytearray`), cycles, non-finite floats, non-string keys and unsupported
+  objects are **rejected** for environment tools — never silently rewritten —
+  and results above codecell's 1 MiB per-value limit are rejected explicitly.
+  Embedded tools keep the codecell value set.
+- **No replay**: abandoning or timing out a leaf call cancels it with a bounded
+  grace and retains the scope state until the environment request reaches
+  terminal cleanup; a lost worker reports an unknown outcome and the call is
+  never replayed.
+
+See [Managed Target Environments](environments.md) for the full boundary and
+error codes.
+
 ## Requirements
 
 PTC requires the `codecell` package (0.4.x, at least 0.4.1; `codecell>=0.4.1,<0.5.0`):

@@ -141,6 +141,7 @@ nav:
           - Permissions: usage/permissions.md
           - Message Building: usage/message_building.md
           - Declarative Configuration: usage/configuration.md
+          - Managed Environments: usage/environments.md
           - Agent Skills: usage/skills.md
   - Examples:
       - Overview: examples/index.md
@@ -160,6 +161,7 @@ nav:
           - Tool: api/core/tool.md
           - Executor: api/core/executor.md
           - Runtimes (PTC): api/core/runtimes.md
+          - Environments: api/core/environment.md
           - Outbound Address Policy: api/core/netpolicy.md
           - Events: api/events.md
           - Permissions: api/permissions.md

@@ -19,6 +19,8 @@ ToolRegistry provides **inline, thread, process, persistent native-coroutine, an
 | **Native async** | persistent runtime | Shared event loop | ✅ bounded wait | Eligible native coroutines without inline/process affinity |
 | **Resident** | opt-in worker group | Resident process | ✅ queue/execution deadlines | Fixed tool snapshots, direct IPC, worker affinity |
 
+Tools bound to a managed target environment do not use these execution backends: their calls route to the target interpreter's generation worker group, with lazy worker startup, shared budgets and idle eviction. See [Managed Target Environments](environments.md).
+
 ### Entry Points
 
 | Entry Point | Returns | Backend default |
@@ -178,3 +180,4 @@ tool = Tool.from_function(
 
 - [Architecture Overview](../architecture/overview.md) — execution stack diagram
 - [Executor Backends API Reference](../api/core/executor.md) — `InlineBackend`, `ThreadBackend`, `ProcessPoolBackend`, `ExecutionHandle`
+- [Managed Target Environments](environments.md) — isolated interpreter workers, budgets and cross-environment PTC
