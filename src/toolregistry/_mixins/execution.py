@@ -10,7 +10,14 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..events import ChangeEvent, ChangeEventType
+from ..executor._execution_scope import (
+    RecursivePtcError,
+    activate_scope,
+    current_scope,
+    scoped_submit_fn,
+)
 from ..executor._helpers import make_submit_fn, should_inject_context
+from ..executor._types import ExecutionContext
 from ..llm.content_blocks import is_content_block_list
 from ..llm.tool_calls import ErrorResult, ToolCallResult
 from ..llm.truncation import (
@@ -59,6 +66,54 @@ def _environment_submission_for_tool(tool: Any, engine: Any) -> Any:
     if callable(submission):
         return submission
     return None
+
+
+def _bind_environment_scope(environment: Any, tool_name: str) -> Any:
+    """Add PTC scope/value semantics to an environment submission callback."""
+    from ..runtimes._ptc_values import bind_environment_submission
+
+    return bind_environment_submission(environment, tool_name)
+
+
+def _note_scope_timeout(call_scope: Any, tool_name: str, exc: Exception) -> None:
+    """Record the leaf tool that was in flight when a scope deadline fired."""
+    if call_scope is None:
+        return
+    reason = call_scope.cancel_reason
+    deadline_reason = reason in (
+        "execution deadline exceeded",
+        "PTC execution timed out",
+    )
+    deadline_expired = (
+        isinstance(exc, TimeoutError)
+        and call_scope.deadline is not None
+        and time.monotonic() >= call_scope.deadline - 0.05
+    )
+    if deadline_reason or deadline_expired:
+        call_scope.note_timeout_call(tool_name)
+
+
+def _prepare_nested_call(
+    backend: Any,
+    process_backend: Any,
+    submit_fn: Any,
+    clean_kwargs: dict[str, Any],
+    call_scope: Any,
+) -> tuple[Any, dict[str, Any], ExecutionContext | None]:
+    """Add nested context injection and scope wrapping for host backends."""
+    if (
+        call_scope is None
+        or backend is process_backend
+        or getattr(submit_fn, "_environment_submission", None) is not None
+        or getattr(submit_fn, "_resident_submission", None) is not None
+    ):
+        return submit_fn, clean_kwargs, None
+    call_context: ExecutionContext | None = None
+    if getattr(submit_fn, "_accepts_ctx", False):
+        call_context = ExecutionContext()
+        call_scope.register_context(call_context)
+        clean_kwargs = {**clean_kwargs, "_ctx": call_context}
+    return scoped_submit_fn(submit_fn, call_scope), clean_kwargs, call_context
 
 
 def _with_context(
@@ -203,7 +258,12 @@ class ExecutionMixin:
         fn = _tool_submit_fn(tool, use_async=use_async)
         environment = _environment_submission_for_tool(tool, self._engine)
         if environment is not None:
-            setattr(fn, "_environment_submission", environment)
+            tool_name = getattr(tool, "name", "tool")
+            setattr(
+                fn,
+                "_environment_submission",
+                _bind_environment_scope(environment, tool_name),
+            )
             return fn
         binding = getattr(self, "_resident_bindings", {}).get(id(tool))
         if binding is not None and binding[0] is tool:
@@ -288,6 +348,17 @@ class ExecutionMixin:
                 invocation_id=invocation_id,
             )
             raise PermissionError(f"Tool '{tool_name}' denied by permission policy")
+
+        scope = current_scope()
+        if scope is not None and scope.in_ptc:
+            from ..runtimes._ptc_controller import PTC_TOOL_NAME
+
+            if tool_name == PTC_TOOL_NAME:
+                raise RecursivePtcError(
+                    "Recursive PTC call rejected before enqueue: execution "
+                    f"{scope.execution_id!r} (ancestry {list(scope.ancestry)!r}) "
+                    "is already running PTC"
+                )
 
         return tool_obj
 
@@ -415,6 +486,11 @@ class ExecutionMixin:
         naturally (e.g. ``s = add(a=1, b=2) + tax``) and therefore needs
         real Python values, not finalized strings.
 
+        When called inside a PTC execution scope, the nested call derives a
+        child scope so routing carries ancestry, the remaining deadline,
+        cancellation and host-side handle retention.  Authorization and
+        logging remain on this host-side path.
+
         Raises:
             KeyError / RuntimeError / PermissionError: On access failure.
             Exception: Any exception raised by the tool itself.
@@ -426,6 +502,7 @@ class ExecutionMixin:
 
         # Access control raises here (raw path), matching legacy invoke().
         tool_obj = self._check_tool_access(tool_name, kwargs, invocation_id)
+        scope = current_scope()
         if tool_obj is self._builtin_read_result_tool:
             backend, submit_fn = self._builtin_read_result_submission(tool_obj)
         else:
@@ -436,41 +513,72 @@ class ExecutionMixin:
         clean_kwargs = self._clean_kwargs(kwargs)
         per_call_timeout = tool_obj.metadata.timeout if tool_obj.metadata else None
 
+        call_scope = None
+        call_context: ExecutionContext | None = None
+        if scope is not None:
+            call_deadline = (
+                time.monotonic() + per_call_timeout
+                if per_call_timeout is not None
+                else None
+            )
+            call_scope = scope.child_for_call(tool_name, deadline=call_deadline)
+            call_scope.begin_call(tool_name)
+
         from ..executor.execution_log import warning_collector
 
         start = time.perf_counter()
-        with warning_collector("toolregistry") as wc:
-            try:
-                handle = backend.submit(
-                    submit_fn,
-                    clean_kwargs,
-                    execution_id=invocation_id,
-                    timeout=per_call_timeout,
-                )
-                result = handle.result()
-            except Exception as exc:
-                captured = tuple(wc.messages)
-                duration_ms = (time.perf_counter() - start) * 1000
-                self._log_tool_result(
-                    tool_name,
-                    kwargs,
-                    error=exc,
-                    duration_ms=duration_ms,
-                    invocation_id=invocation_id,
-                    warnings=captured,
-                )
-                raise
-        captured = tuple(wc.messages)
-        duration_ms = (time.perf_counter() - start) * 1000
-        self._log_tool_result(
-            tool_name,
-            kwargs,
-            result=result,
-            duration_ms=duration_ms,
-            invocation_id=invocation_id,
-            warnings=captured,
-        )
-        return result
+        try:
+            with warning_collector("toolregistry") as wc:
+                try:
+                    with activate_scope(call_scope):
+                        if call_scope is not None:
+                            call_scope.raise_if_unavailable()
+                            effective_timeout = call_scope.remaining_timeout()
+                        else:
+                            effective_timeout = per_call_timeout
+                        submit_fn, clean_kwargs, call_context = _prepare_nested_call(
+                            backend,
+                            self._process_backend,
+                            submit_fn,
+                            clean_kwargs,
+                            call_scope,
+                        )
+                        handle = backend.submit(
+                            submit_fn,
+                            clean_kwargs,
+                            execution_id=invocation_id,
+                            timeout=effective_timeout,
+                        )
+                        result = handle.result()
+                except Exception as exc:
+                    _note_scope_timeout(call_scope, tool_name, exc)
+                    captured = tuple(wc.messages)
+                    duration_ms = (time.perf_counter() - start) * 1000
+                    self._log_tool_result(
+                        tool_name,
+                        kwargs,
+                        error=exc,
+                        duration_ms=duration_ms,
+                        invocation_id=invocation_id,
+                        warnings=captured,
+                    )
+                    raise
+            captured = tuple(wc.messages)
+            duration_ms = (time.perf_counter() - start) * 1000
+            self._log_tool_result(
+                tool_name,
+                kwargs,
+                result=result,
+                duration_ms=duration_ms,
+                invocation_id=invocation_id,
+                warnings=captured,
+            )
+            return result
+        finally:
+            if call_context is not None and call_scope is not None:
+                call_scope.unregister_context(call_context)
+            if call_scope is not None:
+                call_scope.end_call(tool_name)
 
     def invoke(
         self,
