@@ -672,11 +672,14 @@ def test_environment_binding_metadata_and_lifecycle_hooks(
 
     with pytest.raises(ValueError):
         unregister_environment_tools(registry)
+    registry.disable("pkg-emit", reason="disabled for test")
+    assert "pkg-emit" not in registry.list_tools()
     removed = unregister_environment_tools(
         registry, environment_id="env-1", generation_id="gen-1"
     )
     assert set(removed) == {"pkg-add", "pkg-emit"}
     assert registry.get_tool("pkg-add") is None
+    assert registry.get_tool("pkg-emit") is None
     assert registry.get_tool("embedded") is embedded_tool
     assert (
         unregister_environment_tools(
@@ -746,3 +749,22 @@ def test_registration_strips_ctx_schema_and_records_diagnostics(
         registry, engine, "env-strip", "gen-strip", wait=False
     )
     assert registry.get_tool(registered.name) is None
+
+
+def test_retire_removes_disabled_environment_tools(
+    target_env: _TargetEnv, engine_factory: Any
+) -> None:
+    engine = engine_factory()
+    registry = ToolRegistry(engine=engine)
+    registered = _register_env_tools(
+        registry, engine, target_env, ("add",), namespace="pkg"
+    )
+    name = registered[0].name
+    registry.disable(name, reason="disabled for retire test")
+    assert name not in registry.list_tools()
+    removed = retire_environment_generation(
+        registry, engine, "env-1", "gen-1", wait=False
+    )
+    assert removed == (name,)
+    assert registry.get_tool(name) is None
+    assert remove_environment_group(engine, "env-1", "gen-1", wait=False) is False

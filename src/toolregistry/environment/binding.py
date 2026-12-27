@@ -187,11 +187,20 @@ def _validate_unregister_selectors(
     return _normalize_tool_names(tool_names)
 
 
-def _registry_remover(registry: Any) -> Any:
+def _registry_tool_names(registry: Any) -> list[str]:
+    """List all registered tool names, including disabled/bound tools."""
     list_tools = getattr(registry, "list_tools", None)
     get_tool = getattr(registry, "get_tool", None)
     if not callable(list_tools) or not callable(get_tool):
         raise TypeError("registry must expose list_tools() and get_tool()")
+    try:
+        return list(list_tools(include_disabled=True))
+    except TypeError:
+        # Registry-like test doubles may not accept the keyword.
+        return list(list_tools())
+
+
+def _registry_remover(registry: Any) -> Any:
     remover = getattr(registry, "unregister", None)
     if not callable(remover):
         remover = getattr(registry, "_unregister", None)
@@ -242,9 +251,10 @@ def unregister_environment_tools(
     selected_names = _validate_unregister_selectors(
         environment_id, generation_id, tool_names
     )
+    names = _registry_tool_names(registry)
     remover = _registry_remover(registry)
     removed: list[str] = []
-    for name in list(registry.list_tools()):
+    for name in names:
         tool = registry.get_tool(name)
         binding = environment_binding_for_tool(tool)
         if binding is None:
