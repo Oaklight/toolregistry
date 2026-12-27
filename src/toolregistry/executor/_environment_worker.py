@@ -1539,6 +1539,16 @@ class EnvironmentWorker:
             )
 
     @property
+    def lost_detail(self) -> str:
+        """Diagnostic detail of the failure that broke this worker, if any."""
+        with self._state_lock:
+            return self._lost_detail
+
+    def diagnostics(self) -> str:
+        """Return exit code and bounded stdout/stderr tails for diagnostics."""
+        return self._diagnostics()
+
+    @property
     def stderr_tail(self) -> str:
         return self._stderr_tail.text()
 
@@ -1547,6 +1557,15 @@ class EnvironmentWorker:
         return self._stdout_tail.text()
 
     # -- launch and handshake ----------------------------------------------
+
+    def __enter__(self) -> EnvironmentWorker:
+        """Start the worker and verify its handshake; returns ``self``."""
+        self.start()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        """Close the worker and clean up its process and threads."""
+        self.close(wait=True)
 
     def start(self) -> dict[str, Any]:
         """Launch the worker and verify hello against launch expectations."""
