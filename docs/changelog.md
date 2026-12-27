@@ -16,6 +16,25 @@ hide:
 
 ## [Unreleased]
 
+### 新增
+
+- **隔离的目标环境执行**（#546，#548–#552）：公开的 `toolregistry.environment` API（同时从 `toolregistry.api` 重新导出）可以在独立的目标 Python 解释器中运行普通 callable，不向宿主导入目标模块，目标也无需任何 SDK。`EnvironmentWorker` 以 `<interpreter> -I <纯标准库引导脚本> --fd N --generation G` 启动目标，校验 `hello` 握手（协议 1、Python 版本、prefix、generation、能力），使用严格 JSON 帧式 IPC（4 字节大端长度、16 MiB 上限）、宿主掌控的截止时间、按序 progress/chunk 序号、带有限宽限期的协作式取消、结构化目标错误、按需替换 worker，以及有界的 worker 丢失诊断（`lost_detail`、`diagnostics()`、`stderr_tail`、`stdout_tail`）。公开异常：`EnvironmentError`、`EnvironmentProtocolError`（`outcome_unknown`）、`EnvironmentHandshakeError`、`EnvironmentValueError`（`path`）、`EnvironmentCallError`、`EnvironmentWorkerLost`、`EnvironmentUnknownOutcome`、`EnvironmentAffinityLost`、`EnvironmentQueueFull`。见[托管目标环境](usage/environments.md)。
+- **目标发现、选择与稳定标识**（#549）：`toolregistry.environment` 新增 `discover`、`build_discovery_payload`、`parse_discovery_payload`、`select_tools`、`DiscoveredTool`、`DiscoveryDiagnostic`、`DistributionInfo`、`DiscoveryResult`、`DiscoveryError`、`compute_source_id`、`compute_tool_id` 与 `register_discovered_tools`。发现只在目标解释器中运行，检查函数、静态/类/实例方法与可调用实例，但不执行 callable、不实例化类；报告标准发行版清单，生成 JSON 原生参数 schema，从 schema 中排除 `_ctx`，并为不支持的参数种类、签名、注解、默认值及返回注解发出结构化诊断。已注册工具携带不可变 `EnvironmentTarget` 快照（`environment_id`、`generation_id`、保留符号链接的绝对路径 `interpreter`、`source_id`、`module`、`qualname`、`schema`、`tool_id`）、`metadata.source == "environment"`，并在 `metadata.extra` 中记录标识与诊断。
+- **环境 worker 预算、惰性连接池与空闲驱逐**（#550）：`ExecutionEngine(max_environment_workers=16, max_environment_workers_per_environment=None, environment_idle_lease=None)` 与 `environment_budget`。worker 在首次调用获准后惰性启动；全局与每环境容量原子获取；容量不足时先驱逐空闲或损坏且未租用的 worker，再等待或拒绝；耗尽时立即以 `EnvironmentQueueFull` 拒绝，或等待至 `queue_timeout`（`TimeoutError`）；可选空闲租约驱逐空闲且无 affinity 的连接池 worker；affinity 在可用时保留、worker 丢失时失效；detached/弹性替换与替换 worker 均计入共享预算；移除代组会释放所有槽位，并以 `EnvironmentWorkerLost` 中止陈旧 epoch 的提交。
+- **跨环境程序化工具调用**（#551）：宿主侧 `ExecutionScope` 在嵌套调用间传播调用链、剩余截止时间与取消；PTC 编排不持有环境 worker 槽位；递归 PTC 在入队前抛出 `RecursivePtcError`；持有必需叶槽位时的同步嵌套等待抛出 `NestedWaitDeadlockError` 而不是死锁；被放弃或超时的叶调用在有界宽限内取消，其作用域状态保留到实际清理且不重放。PTC 值边界在入队前按严格目标 JSON 契约校验参数、返回 codecell 前校验结果，以带根路径拒绝循环引用、非有限浮点数、非字符串键与不支持对象，执行 codecell 单值 1 MiB 结果上限，并对环境工具拒绝 codecell 带标签 Python 类型而不是改写它们。嵌入式工具保留 codecell 值集合。
+- **环境工具的直接 `ExecutionContext` 桥接**（#552）：新增公开的 `ExecutionContext.cancel()`（幂等、线程安全的协作式取消）。`invoke(..., context=ctx)` 与 `ainvoke(...)` 把环境进度报告转发给宿主监听器，把宿主取消映射为环境协作式取消（不重放；提交前已取消的上下文不派发），并在未单独提供 `execution_timeout` 时把 `ToolMetadata.timeout` 用作 worker 侧执行截止时间。环境绑定 callable 支持 `_ctx` 注入且不会在 schema 中暴露；上下文与 `_ctx` 绝不会发送到目标；活动 PTC 作用域内跳过直接桥接，监听器在终态取消订阅。
+- **绑定元数据与代生命周期钩子**（#552）：`EnvironmentToolBinding`、`environment_binding_for_tool`、`unregister_environment_tools`、`remove_environment_group` 与 `retire_environment_generation` 让路由层无需访问私有引擎内部或导入目标包，即可检查、解绑与退役环境工具/worker 组。`register_discovered_tools` 还会记录 `metadata.extra["schema"]`。
+
+### 变更
+
+- **环境路由与工作隔离**：环境绑定工具在目标解释器的代 worker 组中执行，而不是 inline/thread/process 池。派发后 worker 丢失会报告 `EnvironmentUnknownOutcome`，绝不隐式重放；已终结句柄的迟到事件会被忽略。
+- **破坏性变更——环境值边界**：环境绑定工具的参数与返回值必须是 JSON 原生值。在 PTC 中，codecell 带标签值（`datetime`、`date`、`time`、`timedelta`、`Decimal`、`UUID`、`Path`、`set`、`frozenset`、`bytes`、`bytearray`）对目标工具一律以 `PtcValueError` 拒绝（`ptc_argument_rejected` / `ptc_result_rejected`）；超过 codecell 单值 1 MiB 上限的结果以 `ptc_result_too_large` 拒绝。值绝不会被静默改写；嵌入式工具不受影响。
+- **兼容性**：嵌入式执行以及直接/常驻 worker 现有的受信任 pickle IPC 路径保持不变；环境 worker 边界是面向隔离目标解释器的独立路径（协议版本 1，`design/v0/README.md`）。
+
+### 修复
+
+- **退役时解绑已禁用的环境工具**：`unregister_environment_tools` 与 `retire_environment_generation` 现在会包含已禁用的环境绑定工具，因此退役或回滚的代不会遗留已禁用的工具条目。
+
 ## [0.23.0] - 2026-12-25
 
 ### 新增

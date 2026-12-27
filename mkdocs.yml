@@ -141,6 +141,7 @@ nav:
           - 权限系统: usage/permissions.md
           - 消息构建: usage/message_building.md
           - 声明式配置: usage/configuration.md
+          - 托管环境: usage/environments.md
           - Agent 技能: usage/skills.md
   - 示例:
       - 概览: examples/index.md
@@ -160,6 +161,7 @@ nav:
           - Tool: api/core/tool.md
           - Executor: api/core/executor.md
           - 运行时 (PTC): api/core/runtimes.md
+          - 环境: api/core/environment.md
           - 出站地址策略: api/core/netpolicy.md
           - Events: api/events.md
           - 权限: api/permissions.md

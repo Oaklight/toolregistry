@@ -19,6 +19,8 @@ ToolRegistry 提供 **inline、thread、process、持久原生协程和可选驻
 | **原生异步** | 持久运行时 | 共享 event loop | ✅ 有界等待 | 无 inline/process 亲和性的原生协程 |
 | **驻留** | 可选 worker 组 | 驻留进程 | ✅ 队列/执行截止时间 | 固定工具快照、直接 IPC、worker 亲和性 |
 
+绑定到托管目标环境的工具不使用这些执行后端：它们的调用会路由到目标解释器的代 worker 组，具备惰性 worker 启动、共享预算与空闲驱逐。见[托管目标环境](environments.md)。
+
 ### 入口
 
 | 入口 | 返回类型 | 后端默认 |
@@ -178,3 +180,4 @@ tool = Tool.from_function(
 
 - [架构概览](../architecture/overview.md) — 执行栈图
 - [执行器后端 API 参考](../api/core/executor.md) — `InlineBackend`、`ThreadBackend`、`ProcessPoolBackend`、`ExecutionHandle`
+- [托管目标环境](environments.md) — 隔离解释器 worker、预算与跨环境 PTC

@@ -86,7 +86,7 @@ def long_running_task(data: list, _ctx: ExecutionContext) -> str:
 ctx = ExecutionContext()
 ctx._add_progress_listener(lambda report: print(report.message))
 result = registry.invoke("long_running_task", {"data": items}, context=ctx)
-# 在另一个线程中：ctx._request_cancel()
+# 在另一个线程中：ctx.cancel()  （ctx._request_cancel() 仍然可用）
 ```
 
 process 后端无法跨进程共享上下文，因此会忽略 `context=`，并给工具一个新的上下文。
@@ -99,6 +99,9 @@ process 后端无法跨进程共享上下文，因此会忽略 `context=`，并�
 | `check_cancelled()` | 如果已取消则抛出 `CancelledError` |
 | `report_progress(fraction, message, detail)` | 发出进度更新 |
 | `report_result(detail)` | 发出部分结果，但不完成执行 |
+| `cancel()` | 请求协作式取消（幂等、线程安全）；环境绑定句柄会收到环境 `cancel` 请求 |
+
+对于环境绑定工具，调用方传入的 `context=` 会桥接到宿主侧 `EnvironmentExecutionHandle`：进度报告转发给宿主监听器，`ctx.cancel()` 协作式取消目标调用，`ToolMetadata.timeout` 成为 worker 侧执行截止时间。`ExecutionContext` 对象绝不会被序列化或发送到目标 worker。见[托管目标环境](../../usage/environments.md)。
 
 ## ExecutionHandle
 
