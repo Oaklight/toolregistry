@@ -1,5 +1,5 @@
 {
-  "generated_by": "zerodep 2026.12.13",
+  "generated_by": "zerodep 2026.12.24",
   "lock_version": 1,
   "modules": {
     "frontmatter": {
@@ -12,11 +12,11 @@
     },
     "httpclient": {
       "files": {
-        "httpclient.py": "cf32ef215821dd58fa881d806debe0a3a21db64230ece060bf180b2dc0b37145"
+        "httpclient.py": "e01907f2a6c161dfe554e0a4ffafcab9dcd800e3167cfe5cfd8d7c39993be39e"
       },
       "requested": true,
-      "upstream_hash": "d4717a888cfc2ffd9f047308888146e7fd5f49bb5505bfc42ca28baf5431d538",
-      "version": "0.8.3"
+      "upstream_hash": "3c0090f45870879ed7b5eeeb0e554cc28d13d7819b607a27d41e1cb6ce3da325",
+      "version": "0.9.0"
     },
     "jsonschema": {
       "files": {
@@ -41,8 +41,8 @@
         "modules": {
           "httpclient": {
             "source": "httpclient/httpclient.py",
-            "upstream_hash": "d4717a888cfc2ffd9f047308888146e7fd5f49bb5505bfc42ca28baf5431d538",
-            "version": "0.8.3"
+            "upstream_hash": "3c0090f45870879ed7b5eeeb0e554cc28d13d7819b607a27d41e1cb6ce3da325",
+            "version": "0.9.0"
           },
           "jsonrpc": {
             "source": "jsonrpc/jsonrpc.py",
@@ -51,8 +51,8 @@
           },
           "mcp": {
             "source": "mcp/mcp.py",
-            "upstream_hash": "27b569dfc661b22380836d2fa288169ac0bf5da7578a8f4869ebd4bf1b30208c",
-            "version": "0.4.5"
+            "upstream_hash": "80bc2de3168e744897ff092ca062c8f9aa5e7699c0a8ecff5f5bd48420f7db00",
+            "version": "0.5.0"
           },
           "sse": {
             "source": "sse/sse.py",
@@ -63,11 +63,11 @@
         "root": "mcp"
       },
       "files": {
-        "mcp.py": "23c66ac1e2f9229f54f6244019968f5b55af59b016276bf0ce1528d6af5bbd28"
+        "mcp.py": "ea27e993bf5aa9cc4833f6ac6dcfdeabe4e85cf222b0a6787a1a95043cea0866"
       },
       "requested": true,
-      "upstream_hash": "27b569dfc661b22380836d2fa288169ac0bf5da7578a8f4869ebd4bf1b30208c",
-      "version": "0.4.5"
+      "upstream_hash": "80bc2de3168e744897ff092ca062c8f9aa5e7699c0a8ecff5f5bd48420f7db00",
+      "version": "0.5.0"
     },
     "skills": {
       "files": {
@@ -111,7 +111,7 @@
     }
   },
   "source": {
-    "ref": "20d727a47af2998f6fd85c4cf8fab10245f9238a",
+    "ref": "v2026.12.25",
     "repo": "Oaklight/zerodep"
   }
 }
