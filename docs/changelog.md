@@ -16,6 +16,10 @@ hide:
 
 ## [Unreleased]
 
+### 新增
+
+- **`ToolConfig` 支持注册表级设置**：配置文件现在可以在 `tools:` 旁携带注册表级的 `think_augment` 与 `tool_discovery` 字段。`think_augment`（默认 `false`）对应 `ToolRegistry(think_augment=...)`。`tool_discovery` 为三态：`true` 启用工具发现并将模式固定为 `on`，`false` 禁用并固定为 `off`，省略或为 `null` 时保持注册表默认模式不变。`load_config()` 解析并保存这两个字段，`to_dict()` 仅在设置时输出，因此已有配置文件的往返序列化保持不变；将设置应用到注册表由消费者负责。详见[声明式配置](usage/configuration.md)。
+
 ## [0.24.0] - 2026-12-27
 
 ### 新增

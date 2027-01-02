@@ -314,6 +314,22 @@ tool_parameters:
 !!! note
     Core 负责配置 schema，所以该块定义在这里。把它应用到路由、并拒绝工具无法接受的覆盖，是消费方（例如 ToolRegistry 服务器的路由表）的职责。
 
+## 注册表级设置
+
+两个顶层布尔字段用于配置消费者依据该文件构建的注册表，而不是单个工具：
+
+```yaml
+think_augment: true    # 在工具 schema 中暴露 toolcall_reason
+tool_discovery: true   # 启用工具发现并将模式固定为开启
+```
+
+| 字段 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `think_augment` | bool | `false` | 注册表级思维增强调用；传给 `ToolRegistry(think_augment=...)` |
+| `tool_discovery` | bool 或 null | 未设置 | `true` 启用工具发现并将模式固定为 `on`；`false` 禁用并固定为 `off`；未设置则保持注册表默认模式不变 |
+
+`load_config()` 只解析并保存这些字段，不构建注册表。请将其传给 `ToolRegistry(...)`，或在构建注册表后通过 `set_tool_discovery_mode()` 应用发现模式。
+
 ## 解析类型
 
 `load_config()` 返回 `ToolConfig` 冻结 dataclass：
@@ -327,6 +343,8 @@ class ToolConfig:
     tools: tuple[ToolSource, ...]  # PythonSource | MCPSource | OpenAPISource
     skills: tuple[SkillSource, ...]  # 由顶层 skills 块解析
     source: str  # 配置文件路径
+    think_augment: bool = False
+    tool_discovery: bool | None = None
 ```
 
 所有配置对象在解析后不可变。
