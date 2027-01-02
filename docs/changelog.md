@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Registry settings in `ToolConfig`**: a config file can now carry registry-level `think_augment` and `tool_discovery` fields next to `tools:`. `think_augment` (default `false`) maps to `ToolRegistry(think_augment=...)`. `tool_discovery` is tri-state: `true` enables discovery and pins the mode to `on`, `false` disables it and pins the mode to `off`, and an omitted or `null` value leaves the registry default mode unchanged. `load_config()` parses and stores both fields and `to_dict()` emits them only when set, so existing files round-trip unchanged; applying them to a registry is the consumer's job. See [Declarative Configuration](usage/configuration.md).
+
 ## [0.24.0] - 2026-12-27
 
 ### Added

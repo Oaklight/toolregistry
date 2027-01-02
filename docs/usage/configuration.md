@@ -332,6 +332,25 @@ config files round-trip unchanged.
     routes — and refusing an override the tool cannot accept — is the
     consumer's job, for example the ToolRegistry server's route table.
 
+## Registry-Level Settings
+
+Two top-level booleans configure the registry the consumer builds from the
+file, rather than individual tools:
+
+```yaml
+think_augment: true    # expose toolcall_reason in tool schemas
+tool_discovery: true   # enable and pin the discovery helpers (on)
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `think_augment` | bool | `false` | Registry-level thought-augmented calling; pass it to `ToolRegistry(think_augment=...)` |
+| `tool_discovery` | bool or null | unset | `true` enables discovery and pins the mode to `on`; `false` disables it and pins the mode to `off`; unset leaves the registry default mode unchanged |
+
+`load_config()` parses and stores these fields but does not construct a
+registry. Pass them to `ToolRegistry(...)` or apply the discovery mode through
+`set_tool_discovery_mode()` after building the registry.
+
 ## Parsed Types
 
 `load_config()` returns a `ToolConfig` frozen dataclass:
@@ -345,6 +364,8 @@ class ToolConfig:
     tools: tuple[ToolSource, ...]  # PythonSource | MCPSource | OpenAPISource
     skills: tuple[SkillSource, ...]  # parsed from the top-level skills block
     source: str  # config file path
+    think_augment: bool = False
+    tool_discovery: bool | None = None
 ```
 
 All config objects are immutable after parsing.
