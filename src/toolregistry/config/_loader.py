@@ -14,6 +14,7 @@ from ._types import (
     ToolSource,
 )
 from ._validation import (
+    _bool_or_error,
     _build_profile_config,
     _build_tool_metadata,
     _build_tool_parameters,
@@ -157,6 +158,14 @@ def _build_config(data: dict[str, Any], source: str) -> ToolConfig:
     tool_metadata = _build_tool_metadata(data)
     tool_parameters = _build_tool_parameters(data)
 
+    think_augment = _bool_or_error(data.get("think_augment", False), "think_augment")
+    raw_tool_discovery = data.get("tool_discovery")
+    tool_discovery = (
+        None
+        if raw_tool_discovery is None
+        else _bool_or_error(raw_tool_discovery, "tool_discovery")
+    )
+
     return ToolConfig(
         mode=mode,
         disabled=tuple(disabled),
@@ -167,4 +176,6 @@ def _build_config(data: dict[str, Any], source: str) -> ToolConfig:
         profiles=profiles,
         tool_metadata=tool_metadata,
         tool_parameters=tool_parameters,
+        think_augment=think_augment,
+        tool_discovery=tool_discovery,
     )

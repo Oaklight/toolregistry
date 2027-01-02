@@ -1607,3 +1607,78 @@ tools:
         assert isinstance(openapi, OpenAPISource)
         assert mcp.include == ("a", "b_*")
         assert openapi.exclude == ("admin_*",)
+
+
+# ---------------------------------------------------------------------------
+# Registry-level settings — think_augment and tool_discovery
+# ---------------------------------------------------------------------------
+
+
+class TestRegistrySettings:
+    """Parsing and serialization of registry-level settings."""
+
+    def test_defaults_leave_settings_off_and_unset(self, tmp_path: Path) -> None:
+        cfg = load_config(_write(tmp_path, "cfg.yaml", "mode: denylist"))
+        assert cfg.think_augment is False
+        assert cfg.tool_discovery is None
+
+    def test_parse_true_values(self, tmp_path: Path) -> None:
+        cfg = load_config(
+            _write(
+                tmp_path,
+                "cfg.yaml",
+                "think_augment: true\ntool_discovery: true\n",
+            )
+        )
+        assert cfg.think_augment is True
+        assert cfg.tool_discovery is True
+
+    def test_parse_explicit_false_discovery(self, tmp_path: Path) -> None:
+        cfg = load_config(
+            _write(
+                tmp_path,
+                "cfg.json",
+                '{"think_augment": false, "tool_discovery": false}',
+            )
+        )
+        assert cfg.think_augment is False
+        assert cfg.tool_discovery is False
+
+    def test_parse_null_discovery_is_unset(self, tmp_path: Path) -> None:
+        cfg = load_config(_write(tmp_path, "cfg.yaml", "tool_discovery: null\n"))
+        assert cfg.tool_discovery is None
+
+    @pytest.mark.parametrize("key", ["think_augment", "tool_discovery"])
+    def test_invalid_value_raises_config_error(self, tmp_path: Path, key: str) -> None:
+        path = _write(tmp_path, "cfg.yaml", f"{key}: yes-please\n")
+        with pytest.raises(ConfigError, match=key):
+            load_config(path)
+
+    def test_to_dict_omits_defaults(self) -> None:
+        assert ToolConfig().to_dict() == {"mode": "denylist"}
+
+    def test_to_dict_preserves_registry_settings(self) -> None:
+        d = ToolConfig(think_augment=True, tool_discovery=False).to_dict()
+        assert d["think_augment"] is True
+        assert d["tool_discovery"] is False
+
+    @pytest.mark.parametrize(
+        ("think_augment", "tool_discovery"),
+        [(True, True), (False, False), (True, None), (False, None)],
+    )
+    def test_roundtrip_through_save_and_load(
+        self,
+        tmp_path: Path,
+        think_augment: bool,
+        tool_discovery: bool | None,
+    ) -> None:
+        original = ToolConfig(
+            think_augment=think_augment,
+            tool_discovery=tool_discovery,
+        )
+        for ext in (".json", ".yaml"):
+            path = tmp_path / f"config{ext}"
+            save_config(original, path)
+            loaded = load_config(path)
+            assert loaded.think_augment is think_augment
+            assert loaded.tool_discovery is tool_discovery

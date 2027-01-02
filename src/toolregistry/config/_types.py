@@ -459,6 +459,16 @@ class ToolConfig:
             for that route only; the registry tool is untouched.  A name
             that is not registered when the file is loaded is kept, so the
             consumer can apply it after registration.
+        think_augment: Registry-level setting for thought-augmented tool
+            calling.  When true, tool schemas include the
+            ``toolcall_reason`` property unless a tool overrides it.  The
+            consumer passes this to ``ToolRegistry(think_augment=...)``.
+            Defaults to false.
+        tool_discovery: Registry-level tool-discovery setting.  ``True``
+            enables discovery and pins its mode to ``"on"``; ``False``
+            disables discovery and pins its mode to ``"off"``; ``None``
+            (the default) leaves the registry default mode unchanged.
+            The consumer applies this to the registry it builds.
     """
 
     mode: Literal["denylist", "allowlist"] = "denylist"
@@ -470,6 +480,8 @@ class ToolConfig:
     profiles: dict[str, ProfileConfig] = field(default_factory=dict)
     tool_metadata: dict[str, ToolMetadataOverride] = field(default_factory=dict)
     tool_parameters: dict[str, dict[str, Any]] = field(default_factory=dict)
+    think_augment: bool = False
+    tool_discovery: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a config-file-compatible dict.
@@ -499,4 +511,8 @@ class ToolConfig:
             d["tool_parameters"] = {
                 name: dict(schema) for name, schema in self.tool_parameters.items()
             }
+        if self.think_augment:
+            d["think_augment"] = True
+        if self.tool_discovery is not None:
+            d["tool_discovery"] = self.tool_discovery
         return d
